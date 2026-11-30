@@ -75,6 +75,21 @@ dnf install -y --nobest --allowerasing "${SPECS[@]}"
 
 rpm --erase --nodeps --justdb centos-logos
 
+# HOTFIX: anaconda-webui 49 (the COPR build) stores the raw D-Bus variant {t, v}
+# when the Timezone property changes, so picking a timezone on the Date & Time
+# page makes the review screen crash with "Minified React error #31 ... object
+# with keys {t, v}". Backport the one-line upstream fix (rhinstaller/anaconda-webui#993,
+# released in 50). Skipped automatically once the COPR ships a fixed webui.
+webui_js=/usr/share/cockpit/anaconda-webui/index.js.gz
+webui_tmp="$(mktemp)"
+zcat "${webui_js}" >"${webui_tmp}"
+if grep -q '\[1\]\.Timezone}' "${webui_tmp}"; then
+    sed -i 's/\[1\]\.Timezone}/[1].Timezone.v}/' "${webui_tmp}"
+    grep -q '\[1\]\.Timezone\.v}' "${webui_tmp}"
+    gzip -9 -n -c "${webui_tmp}" >"${webui_js}"
+fi
+rm -f "${webui_tmp}"
+
 # Fix the wrong dir for webui
 sed -i 's|/usr/libexec/webui-desktop|/usr/libexec/anaconda/webui-desktop|g' /bin/liveinst
 
