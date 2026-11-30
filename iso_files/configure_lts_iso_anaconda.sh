@@ -83,10 +83,18 @@ rpm --erase --nodeps --justdb centos-logos
 webui_js=/usr/share/cockpit/anaconda-webui/index.js.gz
 webui_tmp="$(mktemp)"
 zcat "${webui_js}" >"${webui_tmp}"
-if grep -q '\[1\]\.Timezone}' "${webui_tmp}"; then
+# Exactly one match is patched, none is skipped, and more than one fails the build.
+webui_hits="$({ grep -o '\[1\]\.Timezone}' "${webui_tmp}" || true; } | wc -l)"
+if [[ "${webui_hits}" -eq 1 ]]; then
+    echo "Patching anaconda-webui timezone handler in $(rpm -q anaconda-webui)"
     sed -i 's/\[1\]\.Timezone}/[1].Timezone.v}/' "${webui_tmp}"
     grep -q '\[1\]\.Timezone\.v}' "${webui_tmp}"
     gzip -9 -n -c "${webui_tmp}" >"${webui_js}"
+elif [[ "${webui_hits}" -eq 0 ]]; then
+    echo "Skipping anaconda-webui timezone patch, not needed in $(rpm -q anaconda-webui)"
+else
+    echo "ERROR: ${webui_hits} matches for the anaconda-webui timezone patch in $(rpm -q anaconda-webui), expected 1" >&2
+    exit 1
 fi
 rm -f "${webui_tmp}"
 
