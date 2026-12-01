@@ -1,0 +1,41 @@
+From e5fd4255948807da0959ea31192e88068e1e5de7 Mon Sep 17 00:00:00 2001
+From: Juan Resendiz <juanresendiz813@gmail.com>
+Date: Tue, 1 Dec 2026 03:06:13 -0500
+Subject: [PATCH 5/5] installer: Don't say a too-small disk contains data
+
+Every disk that is not Empty was subtitled "This disk contains existing
+data", including a blank disk under "Unusable Disks". A disk is TooSmall
+when systemd-repart answers io.systemd.Repart.DiskTooSmall, and that
+error carries no partitionCount, so whether the disk holds data is not
+known. Say "This disk is too small" for it instead.
+---
+ src/models/disk/disk.rs | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/src/models/disk/disk.rs b/src/models/disk/disk.rs
+index 079d12c..50d8a02 100644
+--- a/src/models/disk/disk.rs
++++ b/src/models/disk/disk.rs
+@@ -152,10 +152,15 @@ mod imp {
+         }
+ 
+         fn display_desc(&self) -> String {
+-            if self.status.get() == DiskStatus::Empty {
+-                gettext("This disk is fully empty")
+-            } else {
+-                gettext("This disk contains existing data")
++            match self.status.get() {
++                DiskStatus::Empty => gettext("This disk is fully empty"),
++                // systemd-repart's DiskTooSmall error carries no partition count, so whether such a
++                // disk holds data is unknown here.
++                DiskStatus::TooSmall => gettext("This disk is too small"),
++                DiskStatus::DataDetected
++                | DiskStatus::InsufficientFreeSpace
++                | DiskStatus::Full
++                | DiskStatus::UnsupportedPartitionTable => gettext("This disk contains existing data"),
+             }
+         }
+ 
+-- 
+2.56.0
+

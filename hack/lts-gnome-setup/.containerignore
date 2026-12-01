@@ -1,0 +1,4 @@
+# build-payload.sh builds with this directory as the context; the Containerfile
+# only COPYs patches/gnome-setup/. Keep payload/ (GBs once built) and the rest out.
+*
+!patches/gnome-setup/

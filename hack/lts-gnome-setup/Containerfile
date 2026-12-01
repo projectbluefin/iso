@@ -1,0 +1,104 @@
+# Installer pieces side-built for the Bluefin LTS live ISO with gnome-setup.
+# build-payload.sh builds each stage with --target and exports its /out as
+# payload/<stage>.tar; configure_lts_iso_gnome_setup.sh unpacks them into the
+# live rootfs. The published ghcr.io/ublue-os/bluefin:lts is unchanged.
+# Adapted from projectbluefin/utah iso/raw/Containerfile (main @ ded5f05);
+# "utah:NN" cites the line mirrored.
+# Builders must be CentOS Stream 10: the binaries link glibc, and a Fedora
+# builder (Utah's, utah:11) would produce binaries needing a newer glibc than
+# EL10's 2.39.
+ARG BUILDER_IMAGE=quay.io/centos/centos:stream10
+# The COPR LTS takes GNOME 50 from (bluefin-lts build_scripts/overrides/base/
+# 10-packages-image-base.sh): gnome-setup must build against the same GTK
+# 4.22 / libadwaita 1.9 the image runs.
+ARG GNOME_COPR=jreilly1821/c10s-gnome-50
+
+# --- systemd-sysinstall, systemd-repart, systemd-cryptenroll (utah:13-51) -----
+# Same pinned hanthor/systemd commit as Utah: systemd main (merge base
+# cac05a9e, 2026-11-21) plus two commits: --install-kernel=/
+# --install-boot-loader= (systemd/systemd#44968, open) and partitionCount in
+# ListCandidateDevices (not proposed upstream). LTS's systemd is 257, which
+# has neither the io.systemd.SysInstall nor the io.systemd.CryptEnroll Varlink
+# API, so these three binaries are side-installed under
+# /usr/libexec/bluefin-sysinstall with their own libsystemd-shared tag; the
+# system's systemd 257 (PID 1, udev, the initrd's systemd-cryptsetup) is
+# untouched. Everything but libc is dlopen()ed (libcryptsetup 2.7, tpm2-tss,
+# libfdisk/libblkid 2.40, openssl 3 on EL10 meet systemd main's minimums:
+# README "REQUIREMENTS").
+FROM ${BUILDER_IMAGE} AS sysinstall
+ARG SYSTEMD_REPO=https://github.com/hanthor/systemd.git
+ARG SYSTEMD_REF=04591afb2a1307586683591da8f9d87c315fea27
+# CRB carries most -devel packages on EL10; EPEL 10 carries patchelf.
+RUN dnf -y install --setopt=install_weak_deps=False dnf-plugins-core epel-release && \
+    dnf config-manager --set-enabled crb && \
+    dnf -y install --setopt=install_weak_deps=False \
+        git gcc meson ninja-build gperf diffutils patchelf pkgconf-pkg-config python3-jinja2 \
+        libcap-devel libmount-devel libblkid-devel libfdisk-devel cryptsetup-devel \
+        openssl-devel tpm2-tss-devel libxcrypt-devel libselinux-devel libseccomp-devel && \
+    [[ "${SYSTEMD_REF}" =~ ^[0-9a-f]{40}$ ]] && \
+    git init -q /src && \
+    git -C /src fetch -q --depth 1 "${SYSTEMD_REPO}" "${SYSTEMD_REF}" && \
+    git -C /src checkout -q FETCH_HEAD && \
+    test "$(git -C /src rev-parse HEAD)" = "${SYSTEMD_REF}" && \
+    meson setup /build /src --prefix=/usr --libdir=/usr/lib64 --buildtype=release \
+        -Dmode=release -Dshared-lib-tag=bluefin-sysinstall -Dtests=false -Dman=disabled -Dhtml=disabled \
+        -Dbootloader=disabled -Dukify=disabled -Dtranslations=false -Dpolkit=enabled \
+        -Dbpf-framework=disabled -Drust=disabled -Dvmlinux-h=disabled \
+        -Dtpm2=enabled -Dlibcryptsetup=enabled -Dfdisk=enabled -Dblkid=enabled -Dopenssl=enabled && \
+    ninja -C /build systemd-sysinstall systemd-repart systemd-cryptenroll && \
+    install -D -m 0755 -t /out/usr/libexec/bluefin-sysinstall \
+        /build/systemd-sysinstall /build/systemd-repart /build/systemd-cryptenroll && \
+    install -D -m 0755 -t /out/usr/lib64/bluefin-sysinstall /build/src/shared/libsystemd-shared-bluefin-sysinstall.so && \
+    patchelf --set-rpath /usr/lib64/bluefin-sysinstall /out/usr/libexec/bluefin-sysinstall/systemd-* && \
+    install -D -m 0644 -t /out/usr/share/polkit-1/actions \
+        /src/src/sysinstall/io.systemd.sysinstall.policy /src/src/cryptenroll/io.systemd.cryptenroll.policy && \
+    echo "${SYSTEMD_REF}" > /out/usr/libexec/bluefin-sysinstall/SOURCE_REF
+
+# --- gnome-setup (utah:53-98) ---------------------------------------------------
+# hanthor/gnome-setup branch `bluefin` @ dac255e (the commit Utah and Dakota
+# pin) plus patches/gnome-setup/0001 (pages.conf `tpm-unlock=false`: the
+# passphrase page on every machine) and 0002 (a
+# "Finishing Installation" phase while the post-install unit runs; the Flatpak
+# copy takes minutes) and 0003 (preselect the system's language, else
+# en_US.UTF-8, so Next on the language page never leaves C.UTF-8 and the
+# keyboard page does not default to Dari), 0004 ("Disk Too Small" said
+# "17.0 GB GB") and 0005 (a too-small disk is subtitled "This disk is too
+# small", not "contains existing data"). Needs GTK >= 4.18
+# and libadwaita >= 1.5 (Cargo.toml features gnome_48 / v1_5): LTS's GNOME 50
+# COPR has GTK 4.22 and libadwaita 1.9. blueprint-compiler v0.22.2 from source
+# as on Utah (CS10 has none). cargo fetches ~220 crates and gnome-desktop-rs
+# (gitlab.gnome.org, git dependency) at build time: the build needs network.
+FROM ${BUILDER_IMAGE} AS gnome-setup
+ARG GNOME_COPR
+ARG GS_REPO=https://github.com/hanthor/gnome-setup.git
+ARG GS_REF=dac255e97d897d17e14e91979de72c2908da236e
+ARG BP_REPO=https://gitlab.gnome.org/GNOME/blueprint-compiler.git
+ARG BP_REF=ed35ac74de0c1bb1f5e852410b97edd1f08904c9
+COPY patches/gnome-setup/ /patches/
+RUN dnf -y install --setopt=install_weak_deps=False dnf-plugins-core && \
+    dnf config-manager --set-enabled crb && \
+    dnf -y copr enable "${GNOME_COPR}" && \
+    dnf -y install --setopt=install_weak_deps=False \
+        git cargo rust meson ninja-build gcc gettext gettext-devel desktop-file-utils python3-gobject \
+        gobject-introspection glib2-devel gtk4 gtk4-devel libadwaita-devel gnome-desktop4-devel appstream-devel && \
+    [[ "${BP_REF}" =~ ^[0-9a-f]{40}$ ]] && \
+    git init -q /bp && \
+    git -C /bp fetch -q --depth 1 "${BP_REPO}" "${BP_REF}" && \
+    git -C /bp checkout -q FETCH_HEAD && \
+    test "$(git -C /bp rev-parse HEAD)" = "${BP_REF}" && \
+    meson setup /bp/build /bp --prefix=/usr && \
+    meson install -C /bp/build && \
+    [[ "${GS_REF}" =~ ^[0-9a-f]{40}$ ]] && \
+    git init -q /src && \
+    git -C /src fetch -q --depth 1 "${GS_REPO}" "${GS_REF}" && \
+    git -C /src checkout -q FETCH_HEAD && \
+    test "$(git -C /src rev-parse HEAD)" = "${GS_REF}" && \
+    git -C /src -c user.name=build -c user.email=build@localhost am -q /patches/*.patch && \
+    meson setup /src/build /src --prefix=/usr --libdir=lib --buildtype=release && \
+    meson compile -C /src/build && \
+    meson install -C /src/build --destdir /out && \
+    install -d /out/usr/share/bluefin-live/gnome-setup && \
+    mv /out/usr/share/applications/org.gnome.Setup.desktop /out/usr/share/bluefin-live/gnome-setup/ && \
+    rm -rf /out/usr/lib/systemd/user /out/usr/lib/gnome-setup/definitions && \
+    ln -s /run/bluefin-live/repart.d /out/usr/lib/gnome-setup/definitions && \
+    { echo "${GS_REF}"; ls /patches; } > /out/usr/share/bluefin-live/gnome-setup/SOURCE_REF
