@@ -1,0 +1,76 @@
+#!/usr/bin/bash
+# Prepare the titanoboa live session (rd.live.image) for gnome-setup.
+# Runs once before GDM (bluefin-installer-live.service), after livesys has
+# created liveuser. Everything it writes lives in the live RAM overlay.
+#
+#   1. Mark the boot medium read-only (BLKROSET), so systemd-sysinstall never
+#      offers it as an install target: a dd'd USB stick is a writable whole
+#      disk, and the live root (overlay on squashfs on loop on iso9660) is not
+#      something blockdev_get_root() can resolve, so IGNORE_ROOT does not
+#      catch it. Ventoy maps the ISO through device-mapper and an ISO file
+#      on a stick goes through a loop device: the disks under those are
+#      marked too (bluefin-installer-medium). A CD-ROM is read-only already.
+#   2. Attach the payload (/usr/share/bluefin-installer/disk.raw, a bootc
+#      install of ghcr.io/ublue-os/bluefin:lts) read-only with partition
+#      scanning, and write the repart definitions for it.
+#   3. Autostart gnome-setup ("Install Bluefin LTS") and pin it in the dock.
+#
+# BLUEFIN_INSTALLER_TPM2 comes from the bluefin.installer.tpm2 karg (testing
+# only, for comparison).
+set -euo pipefail
+
+PAYLOAD=/usr/share/bluefin-installer/disk.raw
+STATE=/run/bluefin-installer
+log() { printf 'bluefin-installer-live: %s\n' "$*"; }
+
+install -d -m 0755 "${STATE}"
+
+# --- 1. Boot medium read-only -------------------------------------------------
+# bluefin-installer-medium walks from the live root's filesystems (and the
+# ISO's label) down to every disk under them, by MAJ:MIN: partition -> disk,
+# dm/md -> slaves, loop -> the disk holding its backing file.
+udevadm settle || true
+/usr/libexec/bluefin-installer-medium "${STATE}/medium"
+
+# --- 2. Payload -----------------------------------------------------------------
+[[ -f "${PAYLOAD}" ]] || { log "ERROR: ${PAYLOAD} missing"; exit 1; }
+loop="$(losetup --find --show --read-only --partscan "${PAYLOAD}")"
+udevadm settle || true
+[[ "$(cat "/sys/class/block/${loop##*/}/ro")" == 1 ]] || { log "ERROR: ${loop} is not read-only"; exit 1; }
+printf '%s\n' "${loop}" >"${STATE}/loop"
+log "payload ${PAYLOAD} -> ${loop} (read-only)"
+tpm2=0
+if grep -qw bluefin.installer.tpm2 /proc/cmdline && [[ "$(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null)" == 2 ]]; then
+    tpm2=1
+    install -d /etc/gnome-setup
+    sed 's/^tpm-unlock=.*/tpm-unlock=true/' /usr/lib/gnome-setup/pages.conf >/etc/gnome-setup/pages.conf
+fi
+# The root partition must also hold the system Flatpaks bluefin-sysinstall-post
+# copies (size recorded at build time) plus 1 GiB of headroom; the definitions
+# carry that as the root's minimum size, so systemd-sysinstall's dry run marks a
+# smaller disk "too small" in gnome-setup's disk list.
+flatpak_bytes="$(cat /usr/share/bluefin-installer/flatpak-bytes 2>/dev/null || true)"
+[[ "${flatpak_bytes}" =~ ^[0-9]+$ ]] || flatpak_bytes="$(/usr/libexec/bluefin-installer-flatpak-size /var/lib/flatpak)"
+root_extra=$(( flatpak_bytes > 0 ? flatpak_bytes + (1 << 30) : 0 ))
+log "root partition: payload root + ${root_extra} bytes (Flatpaks ${flatpak_bytes} + 1 GiB)"
+BLUEFIN_INSTALLER_ROOT_EXTRA_BYTES="${root_extra}" \
+BLUEFIN_INSTALLER_TPM2="${tpm2}" /usr/libexec/bluefin-installer-definitions \
+    "${loop}" "${STATE}/repart.d" "${STATE}/repart-unencrypted.d"
+
+# --- 3. Installer autostart -------------------------------------------------------
+install -d /etc/xdg/autostart /usr/local/share/applications
+cat >/etc/xdg/autostart/bluefin-gnome-setup.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Install Bluefin LTS
+Exec=gnome-setup
+Icon=org.gnome.Setup
+X-GNOME-Autostart-enabled=true
+EOF
+if [[ -f /usr/share/bluefin-installer/org.gnome.Setup.desktop ]]; then
+    sed -e '/^Name\[/d' -e 's/^Name=.*/Name=Install Bluefin LTS/' \
+        -e '/^Comment/d' -e '/^Name=/a Comment=Install Bluefin LTS on this computer' \
+        /usr/share/bluefin-installer/org.gnome.Setup.desktop \
+        >/usr/local/share/applications/org.gnome.Setup.desktop
+fi
+log "ready"

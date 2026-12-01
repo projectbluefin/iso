@@ -1,0 +1,134 @@
+#!/usr/bin/bash
+# Mark every block device the live session runs from read-only
+# (BLKROSET), so systemd-repart never offers it as an install target.
+# Called by bluefin-installer-live before gnome-setup starts.
+#
+# systemd-repart's io.systemd.Repart.ListCandidateDevices (what
+# systemd-sysinstall and so gnome-setup list) enumerates whole disks with
+# partition scanning and drops the read-only ones
+# (BLOCKDEV_LIST_IGNORE_READ_ONLY: the device's "ro" sysattr). Its
+# IGNORE_ROOT filter cannot help here: the live root is an overlay, which
+# blockdev_get_root() does not resolve to a disk.
+#
+# Starting points ("seeds"), each turned into a MAJ:MIN:
+#   * the filesystems under the live root: the overlay's lowerdir(s)
+#     (dmsquash-live: /run/rootfsbase, the squashfs loop),
+#     /run/initramfs/live (the ISO 9660 medium) and /run/initramfs/isoscan
+#     (dracut iso-scan: the filesystem holding an ISO file);
+#   * every device carrying the ISO's volume label (root=live:CDLABEL=).
+# From each seed it walks down, marking every device it meets:
+#   * a partition -> its whole disk;
+#   * a stacked device (device-mapper, md) -> every slave
+#     (/sys/dev/block/M:m/slaves/*), recursively;
+#   * a loop device -> the block device holding its backing file
+#     (LOOP_GET_STATUS64 lo_device via `losetup -O BACK-MAJ:MIN`; when that
+#     is not a block device, e.g. btrfs, the source of the filesystem the
+#     backing file lives on).
+# That covers a CD (sr0), a dd'd stick (sdX and sdX1), Ventoy (its dm
+# "ventoy" device is a linear map of the ISO file's extents on the stick's
+# data partition: on 1.1.18 normal mode `ventoy: linear 8:1 3456`, dm-0 ->
+# sdX1 -> sdX; /dev/ventoy is a mknod'd node with no sysfs name of its own)
+# and an ISO file on a filesystem (loop -> sdX1 -> sdX). Devices are always
+# addressed by MAJ:MIN, never by the /dev name a tool printed.
+#
+# Writes the marked kernel names, one per line, to $1 (default stdout).
+#
+# Test hooks (tests/lts-gnome-setup/medium-ro.sh): BLUEFIN_INSTALLER_SYSFS (default
+# /sys), BLUEFIN_INSTALLER_CMDLINE (default /proc/cmdline), and blkid,
+# blockdev, findmnt, losetup, stat taken from PATH.
+set -euo pipefail
+
+SYSFS="${BLUEFIN_INSTALLER_SYSFS:-/sys}"
+CMDLINE="${BLUEFIN_INSTALLER_CMDLINE:-/proc/cmdline}"
+out="${1:-/dev/stdout}"
+log() { printf 'bluefin-installer-medium: %s\n' "$*" >&2; }
+
+declare -A seen=()
+marked=()
+
+# MAJ:MIN of a block device node (any name: /dev/ventoy, /dev/mapper/x, ...).
+devno_of_node() {
+    local hex
+    hex="$(stat -L -c '%t:%T' -- "$1" 2>/dev/null)" || return 1
+    printf '%d:%d\n' "0x${hex%:*}" "0x${hex#*:}"
+}
+
+# MAJ:MIN of the block device a loop device's backing file lives on.
+loop_backing_devno() {
+    local node="$1" sys="$2" d file src
+    d="$(losetup --noheadings --raw -O BACK-MAJ:MIN "${node}" 2>/dev/null | tr -d ' ')" || d=""
+    if [[ "${d}" =~ ^[0-9]+:[0-9]+$ && -e "${SYSFS}/dev/block/${d}" ]]; then
+        printf '%s\n' "${d}"
+        return 0
+    fi
+    # Not a block device number (btrfs, tmpfs, overlay report an anonymous
+    # one): try the source of the filesystem the backing file is on.
+    file="$(cat "${sys}/loop/backing_file" 2>/dev/null)" || return 0
+    file="${file% (deleted)}"
+    [[ -e "${file}" ]] || return 0
+    src="$(findmnt -nvr -o SOURCE -T "${file}" 2>/dev/null | head -n1)" || return 0
+    [[ "${src}" == /dev/* ]] || return 0
+    devno_of_node "${src}" || true
+}
+
+walk() {
+    local devno="$1" sys name s b
+    [[ "${devno}" =~ ^[0-9]+:[0-9]+$ ]] || return 0
+    [[ -z "${seen[${devno}]:-}" ]] || return 0
+    seen["${devno}"]=1
+    sys="$(realpath -e "${SYSFS}/dev/block/${devno}" 2>/dev/null)" || return 0
+    name="${sys##*/}"
+    if blockdev --setro "/dev/${name}"; then
+        log "read-only: /dev/${name} (${devno})"
+        marked+=("${name}")
+    else
+        log "WARNING: could not mark /dev/${name} (${devno}) read-only"
+    fi
+    if [[ -e "${sys}/partition" && -r "${sys%/*}/dev" ]]; then
+        walk "$(cat "${sys%/*}/dev")"
+    fi
+    for s in "${sys}"/slaves/*; do
+        [[ -r "${s}/dev" ]] && walk "$(cat "${s}/dev")"
+    done
+    if [[ -d "${sys}/loop" ]]; then
+        b="$(loop_backing_devno "/dev/${name}" "${sys}")"
+        [[ -z "${b}" ]] || walk "${b}"
+    fi
+    return 0
+}
+
+seeds=()
+# The live root's lower layer(s) and the live medium mounts.
+root_opts="$(findmnt -nr -o OPTIONS / 2>/dev/null || true)"
+lower="$(tr ',' '\n' <<<"${root_opts}" | sed -n 's/^lowerdir=//p')"
+mounts=()
+IFS=':' read -r -a mounts <<<"${lower}"
+mounts+=(/run/rootfsbase /run/initramfs/live /run/initramfs/isoscan)
+declare -A seen_mount=()
+for m in "${mounts[@]}"; do
+    [[ -n "${m}" && -z "${seen_mount[${m}]:-}" ]] || continue
+    seen_mount["${m}"]=1
+    d="$(findmnt -nr -o MAJ:MIN --mountpoint "${m}" 2>/dev/null | head -n1)" || d=""
+    [[ -z "${d}" ]] || { log "seed ${m}: ${d}"; seeds+=("${d}"); }
+done
+# Every device carrying the ISO's label.
+label=""
+read -r -a cmdline <"${CMDLINE}"
+for arg in "${cmdline[@]}"; do
+    case "${arg}" in
+        root=live:CDLABEL=*) label="${arg#root=live:CDLABEL=}" ;;
+        root=live:LABEL=*) label="${arg#root=live:LABEL=}" ;;
+    esac
+done
+if [[ -n "${label}" ]]; then
+    while read -r node; do
+        [[ -n "${node}" ]] || continue
+        d="$(devno_of_node "${node}")" || continue
+        log "seed label ${label}: ${node} (${d})"
+        seeds+=("${d}")
+    done < <(blkid -o device -t LABEL="${label}" 2>/dev/null || true)
+fi
+
+for d in "${seeds[@]}"; do walk "${d}"; done
+[[ ${#marked[@]} -gt 0 ]] || log "WARNING: no block device under the live root; nothing marked read-only"
+if [[ ${#marked[@]} -gt 0 ]]; then printf '%s\n' "${marked[@]}"; fi >"${out}"

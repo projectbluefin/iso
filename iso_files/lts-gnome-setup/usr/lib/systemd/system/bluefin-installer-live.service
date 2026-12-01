@@ -1,0 +1,19 @@
+# Prepare the live ISO session for gnome-setup (bluefin-installer-live):
+# boot medium read-only, payload attached read-only, repart definitions,
+# installer autostart. Live ISO only (rd.live.image); this unit ships only in
+# the ISO's rootfs, never in disk.raw or the installed system.
+[Unit]
+Description=Bluefin LTS live ISO: prepare the installer
+ConditionKernelCommandLine=rd.live.image
+DefaultDependencies=no
+Wants=modprobe@loop.service systemd-udev-settle.service
+After=modprobe@loop.service local-fs.target systemd-udev-settle.service livesys.service
+Before=display-manager.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/bluefin-installer-live
+
+[Install]
+WantedBy=multi-user.target

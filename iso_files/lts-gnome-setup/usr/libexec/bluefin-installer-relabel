@@ -1,0 +1,44 @@
+#!/usr/bin/bash
+# Restore the SELinux labels of whatever was written into the live
+# root before the policy was loaded. Runs early in the live session
+# (bluefin-installer-relabel.service, before sysinit.target).
+#
+# dmsquash-live mounts the live root in the initrd as an overlay whose upper
+# layer is a tmpfs directory (upperdir=/run/overlayfs). Anything an initrd hook
+# writes into /sysroot copies the touched directories up into that tmpfs
+# while SELinux is still uninitialized. tmpfs is labeled by transition
+# (fs_use_trans), so once the policy loads those inodes take tmpfs_t, and the
+# overlay reports the upper inode's label. Ventoy's pre-pivot hook does
+# exactly that (ventoy v1.1.18 hook/ventoy-hook-lib.sh
+# ventoy_copy_udev_auto_rules: /etc/udev/rules.d/{11,90}-ventoy-auto.rules,
+# /etc/systemd/system/ventoy-udev-trigger.service, a sysinit.target.wants link
+# and /etc/systemd/system-preset/80-ventoy-udev.preset), leaving /etc,
+# /etc/udev/rules.d and /etc/systemd/system tmpfs_t; every file created in
+# /etc afterwards inherits tmpfs_t and confined services (ldconfig,
+# systemd-hwdb, passwd, ...) are denied.
+#
+# This runs restorecon (type only, as restorecon does without -F) on exactly
+# the paths present in the upper layer at this point, plus "/". Files from
+# the squashfs keep their labels; nothing is copied up. On a CD or dd'd boot
+# the upper layer is near-empty and nothing changes.
+set -euo pipefail
+log() { printf 'bluefin-installer-relabel: %s\n' "$*"; }
+
+if ! command -v selinuxenabled >/dev/null || ! selinuxenabled; then
+    log "SELinux disabled; nothing to do"
+    exit 0
+fi
+opts="$(findmnt -nr -o FSTYPE,OPTIONS / || true)"
+upper="$(tr ',' '\n' <<<"${opts#* }" | sed -n 's/^upperdir=//p')"
+if [[ "${opts%% *}" != overlay || -z "${upper}" || ! -d "${upper}" ]]; then
+    log "root is not an overlay with a reachable upper layer (${opts:-?}); relabeling /etc"
+    restorecon -R -v /etc
+    exit 0
+fi
+# Whiteouts are 0/0 character devices in the upper layer; their merged paths
+# do not exist. Real character devices do not live in the root's upper layer.
+n="$(find "${upper}" -mindepth 1 ! -type c -printf . | wc -c)"
+log "upper layer ${upper}: ${n} entries"
+{ printf '/\0'; find "${upper}" -mindepth 1 ! -type c -printf '/%P\0'; } |
+    restorecon -v -0 -f - 2>&1 | sed 's/^/bluefin-installer-relabel: /' ||
+    log "WARNING: restorecon reported errors (see above)"
