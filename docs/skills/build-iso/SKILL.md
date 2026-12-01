@@ -46,6 +46,10 @@ For installer changes, rebuild and boot the ISO. Follow `docs/qa.md` for the app
 
 The current Titanoboa `main` action accepts only `image-ref` and `iso-dest`; using it here silently drops the installer hook and Flatpak inputs. The reusable workflow checks out the last compatible Titanoboa revision, adds `set lists` for current Just, and invokes its build recipe directly.
 
+## Live environment pitfalls
+
+- Keep `/mnt` a real directory in the Stable live rootfs. Bootc images ship `/mnt -> var/mnt`, and with systemd 262 Anaconda's `systemd-tmpfiles --root=/mnt/sysroot` exits 73 ("is not under root '/var/mnt/sysroot', refusing SELinux label fix"), so every install fails. `configure_iso_anaconda.sh` replaces the symlink. The LTS hook does not need this while LTS ships systemd 257.
+
 ## Related documents
 
 - [Architecture](../../architecture.md)
