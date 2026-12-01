@@ -9,6 +9,7 @@ This document owns the repository's workflow and artifact model. Other documents
 | Build callers | `.github/workflows/build-iso-*.yml` | Trigger a fixed variant and pass inputs. |
 | Shared build | `.github/workflows/reusable-build-iso-anaconda.yml` | Select the matrix, build ISOs, create assets, and create a prerelease. |
 | Installer hooks | `iso_files/` | Configure the live environment and installer for the image base. |
+| LTS gnome-setup ISO | `.github/workflows/build-iso-lts-gnome-setup-testing.yml`, `hack/lts-gnome-setup/`, `iso_files/lts-gnome-setup/` | Build the LTS live ISO that installs with gnome-setup; testing bucket only. |
 | Local recipes | `Justfile`, `just/`, `tests/iso/` | Build and test locally. `hack/` contains compatibility entry points only. |
 | Smoke validation | `.github/workflows/iso-smoke-test.yml` | Boot the exact candidate asset set in QEMU. |
 | Installer E2E | `.github/workflows/iso-e2e-test.yml`, `tests/iso/` | Exercise unattended installation and collect proof artifacts. |
@@ -26,6 +27,8 @@ This document owns the repository's workflow and artifact model. Other documents
 The `lts-hwe-testing` image tag is owned only by `.github/workflows/build-iso-lts-hwe-testing.yml`. Do not add that tag to production callers.
 
 Non-HWE LTS is manual-only until its installer issue is resolved. Do not treat a successful build alone as production approval.
+
+`build-iso-lts-gnome-setup-testing.yml` builds one more ISO outside the reusable workflow: `bluefin-lts-gnome-setup-testing-x86_64.iso` (amd64, `lts` image), manual and weekly, uploaded to the testing bucket only. Its `-testing-` name keeps it out of every promotion filter.
 
 ## Artifact flow
 

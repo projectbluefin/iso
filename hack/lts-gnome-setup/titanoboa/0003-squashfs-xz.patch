@@ -1,0 +1,27 @@
+xz squashfs with 1 MiB blocks for the live ISO.
+
+titanoboa @840217d97bd0bc9a52466508c54d8dda5c5ba2fd's squash recipe runs
+`mksquashfs $0 $1/squashfs.img -all-root -noappend` (gzip, 128 KiB
+blocks). The gnome-setup ISO carries the live rootfs, the disk.raw payload and the
+baked Flatpaks, and must fit an 8 GB USB stick (<= 7.4e9 bytes). Measured
+rootless: the :lts rootfs is
+3,582,595,072 B with gzip-128K, 3,454,840,832 with zstd-15-1M,
+3,299,201,024 with zstd-19-1M and 3,153,858,560 with xz-1M-bcj (-12.0%);
+the Flatpak set is 1,363,705,856 B gzip vs 1,015,476,224 xz (-25.5%).
+The EL10 kernel has CONFIG_SQUASHFS_XZ=y and CONFIG_XZ_DEC_X86=y. Applied
+by hack/lts-gnome-setup/build-iso.sh after 0001 and 0002; titanoboa upstream is not
+modified.
+
+diff --git a/Justfile b/Justfile
+index d12ee17..28584f9 100644
+--- a/Justfile
++++ b/Justfile
+@@ -292,7 +292,7 @@ rootfs-selinux-fix image=default_image:
+ squash fs_type="squashfs":
+     #!/usr/bin/env bash
+     {{ _ci_grouping }}
+-    CMD='{{ if fs_type == "squashfs" { "mksquashfs $0 $1/squashfs.img -all-root -noappend" } else if fs_type == "erofs" { "mkfs.erofs -d0 --quiet --all-root -zlz4hc,6 -Eall-fragments,fragdedupe=inode -C1048576 $1/squashfs.img $0" } else { error(style('error') + "ERROR[squash]" + NORMAL + ": Invalid Compression") } }}'
++    CMD='{{ if fs_type == "squashfs" { "mksquashfs $0 $1/squashfs.img -all-root -noappend -comp xz -b 1M -Xbcj x86" } else if fs_type == "erofs" { "mkfs.erofs -d0 --quiet --all-root -zlz4hc,6 -Eall-fragments,fragdedupe=inode -C1048576 $1/squashfs.img $0" } else { error(style('error') + "ERROR[squash]" + NORMAL + ": Invalid Compression") } }}'
+     {{ compress_dependencies }}
+     {{ builder_function }}
+     set -euo pipefail
