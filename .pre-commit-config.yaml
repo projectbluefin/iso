@@ -1,5 +1,8 @@
 # .pre-commit-config.yaml
 
+# Patch files (hack/lts-gnome-setup/) carry whitespace that is part of the diff.
+exclude: '\.patch$'
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.4.0

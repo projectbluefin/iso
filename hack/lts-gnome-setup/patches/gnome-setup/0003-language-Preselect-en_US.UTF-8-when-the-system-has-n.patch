@@ -1,0 +1,55 @@
+From 9441fbdaf629cd1c91d9e24db45f47b4cf1b166a Mon Sep 17 00:00:00 2001
+From: Juan Resendiz <juanresendiz813@gmail.com>
+Date: Tue, 1 Dec 2026 00:48:31 -0500
+Subject: [PATCH] language: Preselect en_US.UTF-8 when the system has no
+ language
+
+The language page preselected the system's language only when pages.conf
+has a [page:language] group, and Language::system_default_id() is None
+on a system running C.UTF-8, as a live session does. Pressing Next
+without a pick then set no locale (the installed system got
+LANG=C.UTF-8), and the keyboard page, built for the C locale, selected
+its first row: the alphabetically first layout id, "af" (Dari).
+
+Always preselect the system's language and fall back to en_US.UTF-8.
+Selecting it sets LC_MESSAGES, so the keyboard page lists that
+language's layouts first and selects "us", and Next sets the locale in
+localed.
+---
+ src/window.rs | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/src/window.rs b/src/window.rs
+index 4aa1362..f86bf33 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -19,6 +19,9 @@ use crate::page::{
+ 
+ use crate::config::PAGES_CONFIG_DIR;
+ 
++/// Language preselected when the system has none set (LANG is C.UTF-8).
++const FALLBACK_LOCALE: &str = "en_US.UTF-8";
++
+ glib::wrapper! {
+     pub struct Window(ObjectSubclass<imp::Window>)
+         @extends gtk::Widget, gtk::Window, gtk::ApplicationWindow, adw::ApplicationWindow,
+@@ -182,8 +185,15 @@ mod imp {
+                             };
+                             page.set_languages(languages);
+                         }
+-                        page.set_selected_language(Language::system_default_id());
+                     }
++                    // Preselect the system's language. Without one (a live session runs
++                    // C.UTF-8) preselect en_US.UTF-8: Next without a pick then still sets a
++                    // locale in localed (and so on the installed system), and the keyboard page
++                    // lists that language's layouts first instead of the first layout id
++                    // alphabetically ("af", Dari).
++                    page.set_selected_language(Some(
++                        Language::system_default_id().unwrap_or(FALLBACK_LOCALE),
++                    ));
+                     page.upcast()
+                 }
+                 "keyboard" => {
+-- 
+2.56.0
+

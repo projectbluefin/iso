@@ -1,0 +1,115 @@
+From a16dd577c410c8cdd263301c440f56ca6f6a5490 Mon Sep 17 00:00:00 2001
+From: Juan Resendiz <juanresendiz813@gmail.com>
+Date: Tue, 1 Dec 2026 00:48:14 -0500
+Subject: [PATCH] installer: Show "Finishing Installation" while the
+ post-install unit runs
+
+The post-install unit from pages.conf ([page:installer]
+post-install-unit) ran under the "Installing Bootloader" label with a full
+progress bar. A distribution's post step can take minutes (Bluefin LTS
+copies its system Flatpaks there), which looked like a hang.
+
+Add an install phase for it: the page says "Finishing Installation" and
+pulses the progress bar until the unit is done or fails.
+---
+ src/interfaces/sysinstall.rs      |  2 +-
+ src/models/disk/disk.rs           |  1 +
+ src/page/installer/install/mod.rs | 35 ++++++++++++++++++++++++++++++-
+ 3 files changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/src/interfaces/sysinstall.rs b/src/interfaces/sysinstall.rs
+index 6b945c7..0c98fd8 100644
+--- a/src/interfaces/sysinstall.rs
++++ b/src/interfaces/sysinstall.rs
+@@ -335,7 +335,7 @@ impl SysInstall {
+                 log::info!("Not starting {unit} since setup is run in demo mode");
+             } else {
+                 let instance = super::systemd_manager::template_instance(&unit, &node)?;
+-                disk.set_install_phase(InstallPhase::InstallBootloader);
++                disk.set_install_phase(InstallPhase::PostInstall);
+                 super::systemd_manager::start_unit_and_wait(&instance).await?;
+             }
+         }
+diff --git a/src/models/disk/disk.rs b/src/models/disk/disk.rs
+index 3708e6c..079d12c 100644
+--- a/src/models/disk/disk.rs
++++ b/src/models/disk/disk.rs
+@@ -47,6 +47,7 @@ pub enum InstallPhase {
+     AdjustingPartition,
+     WritingTable,
+     InstallBootloader,
++    PostInstall,
+     Finished,
+ }
+ 
+diff --git a/src/page/installer/install/mod.rs b/src/page/installer/install/mod.rs
+index c3920bf..be4a2b1 100644
+--- a/src/page/installer/install/mod.rs
++++ b/src/page/installer/install/mod.rs
+@@ -93,6 +93,9 @@ mod imp {
+ 
+         #[property(get, set)]
+         disk: RefCell<Option<Disk>>,
++
++        /// Pulses the progress bar while the post-install unit runs (it reports no progress).
++        pulse: RefCell<Option<glib::SourceId>>,
+     }
+ 
+     #[glib::object_subclass]
+@@ -121,7 +124,14 @@ mod imp {
+     }
+ 
+     impl InstallPage {
++        fn stop_pulse(&self) {
++            if let Some(id) = self.pulse.take() {
++                id.remove();
++            }
++        }
++
+         pub fn show_error(&self, error: &anyhow::Error) {
++            self.stop_pulse();
+             self.info.set_title(&gettext("Installation Failed"));
+             self.progress.set_visible(false);
+             self.status.set_label(&format!("{error:#}"));
+@@ -132,7 +142,12 @@ mod imp {
+                 return;
+             };
+ 
+-            match disk.install_phase() {
++            let phase = disk.install_phase();
++            if phase != InstallPhase::PostInstall {
++                self.stop_pulse();
++            }
++
++            match phase {
+                 InstallPhase::None => {}
+                 InstallPhase::WarmUp => {
+                     self.status.set_label(&gettext("Getting Warmed Up..."));
+@@ -179,6 +194,24 @@ mod imp {
+                     self.status.set_label(&gettext("Installing Bootloader"));
+                     self.progress.set_fraction(1.0);
+                 }
++                InstallPhase::PostInstall => {
++                    // The distribution's post-install unit (pages.conf post-install-unit) can
++                    // take minutes and reports no progress: say so, and keep the bar moving.
++                    self.status.set_label(&gettext("Finishing Installation"));
++                    if self.pulse.borrow().is_none() {
++                        let progress = self.progress.get();
++                        progress.set_pulse_step(0.1);
++                        progress.pulse();
++                        let id = glib::timeout_add_local(
++                            std::time::Duration::from_millis(250),
++                            move || {
++                                progress.pulse();
++                                glib::ControlFlow::Continue
++                            },
++                        );
++                        self.pulse.replace(Some(id));
++                    }
++                }
+                 InstallPhase::Finished => {
+                     self.status.set_label(&gettext("Finished"));
+                     self.progress.set_fraction(1.0);
+-- 
+2.56.0
+

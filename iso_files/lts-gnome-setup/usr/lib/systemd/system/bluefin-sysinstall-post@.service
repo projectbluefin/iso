@@ -1,0 +1,16 @@
+# Started by gnome-setup with the target disk as the instance once
+# systemd-sysinstall has copied the medium ([page:installer]
+# post-install-unit in /usr/lib/gnome-setup/pages.conf); gnome-setup waits for
+# it before the passphrase and recovery key pages.
+# See /usr/libexec/bluefin-sysinstall-post. Mirrors utah utah-sysinstall-post@.service.
+[Unit]
+Description=Bluefin LTS live: finish the installation on %f
+ConditionKernelCommandLine=rd.live.image
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/bluefin-sysinstall-post %f
+TimeoutStartSec=30min

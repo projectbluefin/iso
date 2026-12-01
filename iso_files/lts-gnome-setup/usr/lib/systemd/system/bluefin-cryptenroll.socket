@@ -1,0 +1,22 @@
+# systemd-cryptenroll's Varlink API (io.systemd.CryptEnroll) for gnome-setup's
+# passphrase and recovery key pages, live session only. Same systemd build as
+# bluefin-sysinstall.socket (systemd 257's cryptenroll has no Varlink API).
+# Mirrors utah utah-cryptenroll.socket.
+[Unit]
+Description=Bluefin LTS live: Disk Encryption Enrollment socket (io.systemd.CryptEnroll)
+ConditionKernelCommandLine=rd.live.image
+DefaultDependencies=no
+Before=sockets.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Socket]
+ListenStream=/run/systemd/io.systemd.CryptEnroll
+Symlinks=/run/varlink/registry/io.systemd.CryptEnroll
+FileDescriptorName=varlink
+SocketMode=0666
+Accept=yes
+MaxConnectionsPerSource=16
+
+[Install]
+WantedBy=sockets.target

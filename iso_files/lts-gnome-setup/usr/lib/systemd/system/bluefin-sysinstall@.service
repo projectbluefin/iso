@@ -1,0 +1,16 @@
+# One systemd-sysinstall per Varlink connection (bluefin-sysinstall.socket).
+# The copied ESP already carries shim and GRUB and /boot the BLS entries, so
+# sysinstall only runs systemd-repart (bluefin-installer-definitions); the LTS
+# fixups run afterwards in bluefin-sysinstall-post@.service.
+# Mirrors utah utah-sysinstall@.service.
+[Unit]
+Description=Bluefin LTS live: System Install Tool
+DefaultDependencies=no
+Wants=modprobe@loop.service modprobe@dm_mod.service
+After=modprobe@loop.service modprobe@dm_mod.service systemd-tpm2-setup-early.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Environment=SYSTEMD_REPART_PATH=/usr/libexec/bluefin-sysinstall/systemd-repart
+ExecStart=/usr/libexec/bluefin-sysinstall/systemd-sysinstall --install-kernel=no --install-boot-loader=no

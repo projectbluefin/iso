@@ -1,0 +1,179 @@
+From cea726e19e51160930f54fe59919038e30ab76dd Mon Sep 17 00:00:00 2001
+From: Juan Resendiz <juanresendiz813@gmail.com>
+Date: Mon, 30 Nov 2026 18:21:51 -0500
+Subject: [PATCH] installer: Let the distribution turn off TPM-only unlock
+
+A [page:installer] tpm-unlock=false key in pages.conf makes tpm_unlock()
+report false, so the disk passphrase page shows on every machine and the
+disk page's subtitle mentions the passphrase. For distributions whose
+definitions never bind the root to the TPM alone (Bluefin LTS: PCR 7 only
+is a known unlock bypass on a GRUB chain).
+
+has_tpm2() keeps reporting the hardware. On a machine with a TPM the
+passphrase page drops the "This computer has no security chip (TPM)"
+sentence and keeps the rest of its description.
+
+Assisted-by: Claude Opus 5.5 via Claude Code
+---
+ src/interfaces/crypt_enroll.rs    | 17 +++++++++++++++++
+ src/interfaces/mod.rs             |  5 ++++-
+ src/page/installer/disk/select.rs |  2 +-
+ src/page/passphrase/mod.rs        | 27 +++++++++++++++++++++++----
+ src/page/passphrase/page.blp      |  2 +-
+ src/window.rs                     |  3 +++
+ 6 files changed, 49 insertions(+), 7 deletions(-)
+
+diff --git a/src/interfaces/crypt_enroll.rs b/src/interfaces/crypt_enroll.rs
+index a79d9ac..a61d61d 100644
+--- a/src/interfaces/crypt_enroll.rs
++++ b/src/interfaces/crypt_enroll.rs
+@@ -3,6 +3,7 @@
+ mod systemd_crypt_enroll;
+ 
+ use std::cell::Cell;
++use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Mutex, OnceLock};
+ 
+ use anyhow::{anyhow, bail, ensure};
+@@ -29,6 +30,22 @@ fn socket_path() -> &'static str {
+ /// SysInstall enrolled.
+ static PASSPHRASE_SLOT: Mutex<Option<i64>> = Mutex::new(None);
+ 
++/// Whether the distribution lets the installed disk unlock with the TPM alone
++/// (`[page:installer] tpm-unlock=` in `pages.conf`, default true). A distribution whose
++/// definitions never use `Encrypt=...+tpm2` sets it to false, so the disk passphrase page
++/// shows on every machine, TPM or not.
++static TPM_UNLOCK: AtomicBool = AtomicBool::new(true);
++
++pub fn set_tpm_unlock(enabled: Option<bool>) {
++    TPM_UNLOCK.store(enabled.unwrap_or(true), Ordering::Relaxed);
++}
++
++/// Whether the installed disk unlocks with the TPM alone: the machine has a TPM 2.0 and the
++/// distribution allows it. Otherwise the disk needs a passphrase to unlock at boot.
++pub fn tpm_unlock() -> bool {
++    TPM_UNLOCK.load(Ordering::Relaxed) && has_tpm2()
++}
++
+ /// Whether the machine has a TPM 2.0 the installed disk can be bound to. Without one the disk
+ /// needs a passphrase to unlock at boot.
+ pub fn has_tpm2() -> bool {
+diff --git a/src/interfaces/mod.rs b/src/interfaces/mod.rs
+index 117f9c4..4beaa32 100644
+--- a/src/interfaces/mod.rs
++++ b/src/interfaces/mod.rs
+@@ -6,7 +6,10 @@ mod shutdown;
+ mod sysinstall;
+ mod systemd_manager;
+ 
+-pub use crypt_enroll::{has_tpm2, installed_luks_node, set_crypt_enroll_socket, CryptEnroll};
++pub use crypt_enroll::{
++    has_tpm2, installed_luks_node, set_crypt_enroll_socket, set_tpm_unlock, tpm_unlock,
++    CryptEnroll,
++};
+ pub use localed::LocaledProxy;
+ pub use shutdown::Shutdown;
+ pub use sysinstall::{
+diff --git a/src/page/installer/disk/select.rs b/src/page/installer/disk/select.rs
+index fc281c9..f637331 100644
+--- a/src/page/installer/disk/select.rs
++++ b/src/page/installer/disk/select.rs
+@@ -138,7 +138,7 @@ mod imp {
+             self.encryption.set_visible(crate::interfaces::encryption_optional());
+             // A rebuilt page keeps the choice
+             self.encrypt_row.set_active(crate::interfaces::encrypt_disk());
+-            self.encrypt_row.set_subtitle(&if crate::interfaces::has_tpm2() {
++            self.encrypt_row.set_subtitle(&if crate::interfaces::tpm_unlock() {
+                 gettext("Protects your files if this device is lost or stolen. A recovery key is shown after the installation, which you must save.")
+             } else {
+                 gettext("Protects your files if this device is lost or stolen. You choose a passphrase to unlock the disk at startup, and a recovery key is shown after the installation, which you must save.")
+diff --git a/src/page/passphrase/mod.rs b/src/page/passphrase/mod.rs
+index f63d29d..91e7cf5 100644
+--- a/src/page/passphrase/mod.rs
++++ b/src/page/passphrase/mod.rs
+@@ -2,6 +2,7 @@
+ 
+ use adw::prelude::*;
+ use adw::subclass::prelude::*;
++use formatx::formatx;
+ use gettextrs::gettext;
+ use gtk::glib;
+ use log::warn;
+@@ -16,10 +17,11 @@ glib::wrapper! {
+ }
+ 
+ impl PassphrasePage {
+-    /// Only machines without a TPM 2.0 need a passphrase: with one, the disk unlocks itself.
+-    /// An unencrypted disk needs none at all.
++    /// Only disks that do not unlock with the TPM alone need a passphrase: machines without a
++    /// TPM 2.0, or every machine when the distribution turns TPM-only unlock off. An unencrypted
++    /// disk needs none at all.
+     pub fn new() -> Option<Self> {
+-        if crate::interfaces::has_tpm2() || !crate::interfaces::encrypt_disk() {
++        if crate::interfaces::tpm_unlock() || !crate::interfaces::encrypt_disk() {
+             None
+         } else {
+             Some(glib::Object::new())
+@@ -35,6 +37,8 @@ mod imp {
+     #[derive(Debug, Default, gtk::CompositeTemplate)]
+     #[template(file = "src/page/passphrase/page.blp")]
+     pub struct PassphrasePage {
++        #[template_child]
++        status_page: TemplateChild<adw::StatusPage>,
+         #[template_child]
+         passphrase_row: TemplateChild<adw::PasswordEntryRow>,
+         #[template_child]
+@@ -60,7 +64,22 @@ mod imp {
+         }
+     }
+ 
+-    impl ObjectImpl for PassphrasePage {}
++    impl ObjectImpl for PassphrasePage {
++        fn constructed(&self) {
++            self.parent_constructed();
++
++            // With a TPM present the page only shows because the distribution turned TPM-only
++            // unlock off: keep the description, minus the sentence saying there is no TPM.
++            if crate::interfaces::has_tpm2() {
++                let template = gettext(
++                    "Enter this passphrase each time {os_name} starts. The recovery key on the next page unlocks the disk too.",
++                );
++                let os_name = osinfo::name();
++                let description = formatx!(template.as_str(), os_name = os_name).unwrap();
++                self.status_page.set_description(Some(&description));
++            }
++        }
++    }
+     impl WidgetImpl for PassphrasePage {}
+     impl NavigationPageImpl for PassphrasePage {}
+     impl BasePageImpl for PassphrasePage {}
+diff --git a/src/page/passphrase/page.blp b/src/page/passphrase/page.blp
+index 2c02454..1657e49 100644
+--- a/src/page/passphrase/page.blp
++++ b/src/page/passphrase/page.blp
+@@ -9,7 +9,7 @@ template $SetupPassphrasePage : $SetupBasePage {
+   ready: false;
+   next => $next() swapped;
+ 
+-  child: Adw.StatusPage {
++  child: Adw.StatusPage status_page {
+     title: _("Choose a Disk Passphrase");
+     description: bind $apply_osinfo(_("This computer has no security chip (TPM) to unlock its disk automatically. Enter this passphrase each time {os_name} starts. The recovery key on the next page unlocks the disk too.")) as <string>;
+     icon-name: "dialog-password-symbolic";
+diff --git a/src/window.rs b/src/window.rs
+index 87aa8f3..4aa1362 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -133,6 +133,9 @@ mod imp {
+             crate::interfaces::set_crypt_enroll_socket(
+                 key_file.string("page:installer", "cryptenroll-socket").ok().map(Into::into),
+             );
++            crate::interfaces::set_tpm_unlock(
++                key_file.boolean("page:installer", "tpm-unlock").ok(),
++            );
+ 
+             // TODO: get from env
+             let mode = "live-initial-setup";
+-- 
+2.56.0
+

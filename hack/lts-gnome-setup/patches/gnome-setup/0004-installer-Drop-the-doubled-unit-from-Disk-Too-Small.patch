@@ -1,0 +1,28 @@
+From 82bb1b9b8dde5527b3443eafb9beaffbb1dfadf5 Mon Sep 17 00:00:00 2001
+From: Juan Resendiz <juanresendiz813@gmail.com>
+Date: Tue, 1 Dec 2026 03:06:13 -0500
+Subject: [PATCH 4/5] installer: Drop the doubled unit from "Disk Too Small"
+
+glib::format_size() already appends the unit, so the popover read
+"requires at least 17.0 GB GB of available space". Drop the literal
+" GB" and the double space after "perform".
+---
+ src/page/installer/disk/disk_row.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/page/installer/disk/disk_row.rs b/src/page/installer/disk/disk_row.rs
+index 527ebff..d32a7fa 100644
+--- a/src/page/installer/disk/disk_row.rs
++++ b/src/page/installer/disk/disk_row.rs
+@@ -126,7 +126,7 @@ mod imp {
+                     let min_disk_size = glib::format_size(disk.min_disk_size() as u64);
+ 
+                     self.details_title.set_label(&gettext("Disk Too Small"));
+-                    self.details_desc.set_label(&formatx!(gettext("This disk cannot be used by Setup to perform  an installation of {os_name} as it requires at least {min_disk_size} GB of available space."), os_name = os_name, min_disk_size = min_disk_size).expect("Proper translated format string"));
++                    self.details_desc.set_label(&formatx!(gettext("This disk cannot be used by Setup to perform an installation of {os_name} as it requires at least {min_disk_size} of available space."), os_name = os_name, min_disk_size = min_disk_size).expect("Proper translated format string"));
+                 }
+             }
+ 
+-- 
+2.56.0
+

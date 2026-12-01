@@ -1,0 +1,24 @@
+#!/usr/bin/bash
+# Bytes a copy of a Flatpak installation (default /var/lib/flatpak)
+# needs on the target's xfs root: every inode counted once (the repo's
+# objects and the deployed checkouts are hard links, which rsync -H keeps),
+# every file rounded up to a 4 KiB block, plus 4 KiB per directory.
+#
+# Does not use `du -x`: on the live overlay a non-directory from the
+# squashfs reports the squashfs' st_dev, not the overlay's, so -x skips every
+# such file (16 MiB instead of 5.4 GiB in testing). Each inode is keyed by
+# st_dev:st_ino instead.
+#
+# configure_lts_iso_gnome_setup.sh records this at build time
+# (/usr/share/bluefin-installer/flatpak-bytes); bluefin-installer-live sizes
+# the root partition with it; bluefin-sysinstall-post checks it again before
+# copying (and computes it here if the record is missing).
+set -euo pipefail
+dir="${1:-/var/lib/flatpak}"
+[[ -d "${dir}" ]] || { echo 0; exit 0; }
+# Directories cannot be hard links: each counts. (On an overlay a directory's
+# st_ino can repeat another layer's number, so they are not keyed by inode.)
+find "${dir}" \( -type f -o -type d \) -printf '%y %D:%i %s\n' |
+    awk '$1 == "d" { b += 4096; next }
+         !seen[$2]++ { b += int(($3 + 4095) / 4096) * 4096 }
+         END { printf "%d\n", b }'
