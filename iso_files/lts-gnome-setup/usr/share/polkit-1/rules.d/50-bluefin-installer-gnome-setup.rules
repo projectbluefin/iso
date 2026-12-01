@@ -1,0 +1,27 @@
+// Bluefin LTS live ISO session (titanoboa livesys): let the live
+// user run gnome-setup without password dialogs. "liveuser" exists only in the
+// live ISO (livesys creates it); this rule ships only in the ISO rootfs.
+//
+// Mirrors utah iso/raw/src/usr/share/polkit-1/rules.d/50-utah-live-gnome-setup.rules:
+// gnome-setup's own 20-gnome-setup.rules keys off /run/gnomeos/is-live via a
+// `cat` that SELinux denies policykit_t (var_run_t), so grant by user instead.
+// Re-check for AVC denials under EL10's targeted policy when it changes.
+polkit.addRule(function(action, subject) {
+    if (subject.user != "liveuser" || !subject.active || !subject.local)
+        return undefined;
+
+    if (action.id == "io.systemd.sysinstall.Run" ||
+        action.id == "io.systemd.sysinstall.ListCandidateDevices" ||
+        action.id == "io.systemd.cryptenroll.enroll" ||
+        action.id == "io.systemd.cryptenroll.list-slots" ||
+        action.id == "org.freedesktop.locale1.set-locale" ||
+        action.id == "org.freedesktop.locale1.set-keyboard")
+        return polkit.Result.YES;
+
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("verb") == "start" &&
+        /^bluefin-sysinstall-post@[^/]+\.service$/.test(action.lookup("unit") || ""))
+        return polkit.Result.YES;
+
+    return undefined;
+});

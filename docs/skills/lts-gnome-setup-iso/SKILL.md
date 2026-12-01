@@ -38,3 +38,11 @@ for f in hack/lts-gnome-setup/*.sh tests/lts-gnome-setup/*.sh; do bash -n "$f"; 
 - Build on CentOS Stream 10, never Fedora: the binaries must link EL10's glibc. gnome-setup builds against the GNOME 50 COPR LTS ships.
 - `build-payload.sh` (rootless podman) writes `payload/sysinstall.tar` and `payload/gnome-setup.tar`. It needs network (git, COPR, crates.io, gitlab.gnome.org). `.containerignore` keeps `payload/` out of the build context.
 - `patches/gnome-setup/` is applied with `git am`. Drop a patch once hanthor/gnome-setup carries it. `.pre-commit-config.yaml` excludes `*.patch`: trailing-whitespace would corrupt them.
+
+## Install and post-install
+
+- `bluefin-installer-definitions` mirrors every payload partition with `CopyBlocks=` from the read-only loop. Root is LUKS2 `Encrypt=key-file` by default, never TPM-only (shim -> GRUB has no measured unlock). A read-only loop is never offered as a target.
+- gnome-setup starts `bluefin-sysinstall-post@<disk>.service` after the copy: new filesystem UUIDs and every reference, crypttab and `rd.luks.uuid`, the signed origin (byte-identical to `bootc switch --enforce-container-sigpolicy`), `xfs_growfs`, SELinux labels from the copied policy, the live language/keyboard/timezone, the live medium's system Flatpaks, a firmware boot entry.
+- Flatpak space is counted per inode (`bluefin-installer-flatpak-size`), not `du -x`, which skips squashfs files on the live overlay. It becomes the root's `SizeMinBytes=`, so a too-small disk is refused before anything is written.
+- Rootless tests need `SYSINSTALL_TREE` (an extracted `payload/sysinstall.tar`) and the LTS image: `rootless-copyblocks.sh`, `flatpak-space.sh` take a work dir; `origin-sigpolicy.sh`, `locale-copy.sh` take none.
+- `sudo hack/lts-gnome-setup/phase-a.sh WORKDIR EVIDENCE_DIR` runs the real install step on the host (encrypted and plain legs into sparse targets). Use `REPART=sidebuilt` where the host's systemd-repart is older than the side-built one (CI does; the host then needs no systemd-repart, and Ubuntu 24.04's 255 has no `--list-devices`). Its `disk.raw` and `disk.raw.json` are the ISO payload.

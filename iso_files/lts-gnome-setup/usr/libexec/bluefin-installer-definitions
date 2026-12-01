@@ -1,0 +1,82 @@
+#!/usr/bin/bash
+# LTS live ISO (titanoboa + disk.raw payload): write the systemd-repart
+# definitions gnome-setup hands to systemd-sysinstall. Each partition of the
+# payload disk image (attached read-only with partition scanning, see
+# bluefin-installer-live) is mirrored with CopyBlocks=/dev/loopNpM; the root
+# goes into LUKS2 by default (Encrypt=key-file, an
+# empty key until gnome-setup's passphrase and recovery-key pages replace it;
+# never TPM-only on a shim -> GRUB chain).
+#
+# systemd-repart accepts a block device as CopyBlocks= source when it runs
+# outside --image/--root mode, which is how systemd-sysinstall runs it over
+# Varlink (repart.c, CopyBlocks handling). A loop device attached
+# read-only is never offered as an install target: ListCandidateDevices and
+# --list-devices pass BLOCKDEV_LIST_IGNORE_READ_ONLY (blockdev-list.c).
+#
+# Usage: bluefin-installer-definitions SOURCE_DISK OUT_DIR OUT_DIR_UNENCRYPTED
+#   SOURCE_DISK  the payload's loop device (whole disk, e.g. /dev/loop3)
+#   BLUEFIN_INSTALLER_TPM2=1  testing only, for comparison: Encrypt=key-file+tpm2
+#                             with TPM2PCRs=7 (never on a published medium)
+#   BLUEFIN_INSTALLER_ROOT_EXTRA_BYTES  room the root needs beyond the payload's
+#                             root partition (the system Flatpaks
+#                             bluefin-sysinstall-post copies + headroom):
+#                             SizeMinBytes= of the root, so repart (and
+#                             sysinstall's dry run, gnome-setup's "too small")
+#                             refuses a disk that cannot hold it
+#
+# The BIOS boot partition is skipped (UEFI-only target). ESP and /boot keep
+# their size; the root takes the rest of the disk (at least its own size plus
+# BLUEFIN_INSTALLER_ROOT_EXTRA_BYTES) and bluefin-sysinstall-post grows the xfs
+# inside it.
+set -euo pipefail
+
+src="${1:?usage: bluefin-installer-definitions SOURCE_DISK OUT_DIR OUT_DIR_UNENCRYPTED}"
+out="${2:?}"
+out_plain="${3:?}"
+tpm2="${BLUEFIN_INSTALLER_TPM2:-0}"
+extra="${BLUEFIN_INSTALLER_ROOT_EXTRA_BYTES:-0}"
+[[ "${extra}" =~ ^[0-9]+$ ]] || { echo "BLUEFIN_INSTALLER_ROOT_EXTRA_BYTES must be a byte count" >&2; exit 1; }
+[[ -b "${src}" ]] || { echo "${src} is not a block device" >&2; exit 1; }
+
+udevadm settle || true
+rm -rf "${out}" "${out_plain}"
+mkdir -p "${out}" "${out_plain}"
+python3 - "${out}" "${out_plain}" "${tpm2}" "$(sfdisk --json "${src}")" "${extra}" <<'PY'
+import json, pathlib, sys
+
+out, out_plain = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+tpm2 = sys.argv[3] == "1"
+extra = int(sys.argv[5])
+table = json.loads(sys.argv[4])["partitiontable"]
+sector = table.get("sectorsize", 512)
+BIOS = "21686148-6449-6e6f-744e-656564454649"
+ROOTS = {
+    "4f68bce3-e8cd-4db1-96e7-fbcaf984b709",  # root x86-64
+    "b921b045-1df0-41c3-af44-4c6f280d3fae",  # root arm64
+}
+roots = [p for p in table["partitions"] if p["type"].lower() in ROOTS]
+if len(roots) != 1:
+    sys.exit(f"expected exactly one root partition on the payload, found {len(roots)}")
+for index, part in enumerate(table["partitions"], start=1):
+    ptype = part["type"].lower()
+    if ptype == BIOS:
+        continue
+    lines = ["[Partition]", f"Type={ptype}", f"CopyBlocks={part['node']}"]
+    if part.get("name"):
+        lines.append(f"Label={part['name']}")
+    enc = []
+    if ptype in ROOTS:
+        if extra:
+            # Room for the copied root plus what is copied into it afterwards.
+            lines.append(f"SizeMinBytes={part['size'] * sector + extra}")
+        enc.append("Encrypt=key-file+tpm2" if tpm2 else "Encrypt=key-file")
+        if tpm2:
+            enc.append("TPM2PCRs=7")
+    else:
+        size = part["size"] * sector
+        lines += [f"SizeMinBytes={size}", f"SizeMaxBytes={size}"]
+    name = f"{index:02d}-copy.conf"
+    (out / name).write_text("\n".join(lines + enc) + "\n")
+    (out_plain / name).write_text("\n".join(lines) + "\n")
+PY
+for f in "${out}"/*.conf "${out_plain}"/*.conf; do echo "${f}: $(tr '\n' ' ' <"$f")"; done

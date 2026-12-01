@@ -1,0 +1,25 @@
+# systemd-sysinstall's Varlink API (io.systemd.SysInstall) for gnome-setup in
+# the live ISO session only (rd.live.image). LTS's systemd
+# 257 has no sysinstall at all, so the live layer carries a build of
+# hanthor/systemd (systemd main + --install-kernel=/--install-boot-loader=,
+# SYSTEMD_REF in hack/lts-gnome-setup/Containerfile) under /usr/libexec/bluefin-sysinstall.
+# Named apart from systemd-sysinstall.socket so a future EL systemd package
+# can ship its own without a clash. Mirrors utah utah-sysinstall.socket.
+[Unit]
+Description=Bluefin LTS live: System Install Tool socket (io.systemd.SysInstall)
+ConditionKernelCommandLine=rd.live.image
+DefaultDependencies=no
+Before=sockets.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Socket]
+ListenStream=/run/systemd/io.systemd.SysInstall
+Symlinks=/run/varlink/registry/io.systemd.SysInstall
+FileDescriptorName=varlink
+SocketMode=0666
+Accept=yes
+MaxConnectionsPerSource=16
+
+[Install]
+WantedBy=sockets.target

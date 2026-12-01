@@ -1,0 +1,444 @@
+#!/usr/bin/bash
+# Finish a gnome-setup install from the titanoboa live ISO, whose
+# payload is /usr/share/bluefin-installer/disk.raw (a bootc install of
+# ghcr.io/ublue-os/bluefin:lts) attached read-only by bluefin-installer-live.
+# Adapted from utah iso/raw/src/usr/libexec/utah-sysinstall-post.
+#
+# systemd-sysinstall (--install-kernel=no --install-boot-loader=no) has run
+# systemd-repart with the definitions bluefin-installer-definitions wrote:
+# every payload partition block-copied (CopyBlocks=/dev/loopNpM), the root
+# into LUKS2 (empty passphrase until gnome-setup's passphrase and recovery key
+# pages replace it) or a plain xfs copy when "Encrypt Disk" is off. gnome-setup
+# then starts this as bluefin-sysinstall-post@<TARGET>.service and waits. It:
+#
+#   * gives every copied filesystem a new UUID/serial (every install from one
+#     ISO would otherwise share them, and xfs refuses to mount a second
+#     filesystem with a UUID already mounted) and rewrites every reference
+#     (BLS root=/boot=UUID=, bootupd's grub.cfg/bootuuid.cfg on the ESP and in
+#     /boot, the deployment's /etc/fstab);
+#   * for a LUKS2 root, adds rd.luks.uuid (+ tpm2-device=auto only with a TPM2
+#     token, testing only) to the BLS entries and an /etc/crypttab line in
+#     every deployment;
+#   * points the deployment's origin at the signed image
+#     (ostree-image-signed:docker://IMAGE), the file the production ISO's
+#     `bootc switch --mutate-in-place --enforce-container-sigpolicy` writes;
+#   * grows the xfs root to the partition systemd-repart grew (xfs_growfs);
+#   * restores the SELinux labels of every file it wrote, from the copied
+#     deployment's own policy (the installed system runs enforcing);
+#   * copies the language, keyboard and timezone set in the live session
+#     (/etc/locale.conf, /etc/vconsole.conf,
+#     /etc/X11/xorg.conf.d/00-keyboard.conf, /etc/localtime) into the
+#     deployment's /etc: systemd-sysinstall only passes them on as
+#     credentials next to a kernel image, and this install has none;
+#   * copies the live medium's system Flatpaks (/var/lib/flatpak, baked by
+#     titanoboa) into the target's /var, as the production ISO's kickstart
+#     does;
+#   * adds a firmware boot entry for shim (skipped without efivars).
+#
+# Usage: bluefin-sysinstall-post TARGET (whole disk, e.g. /dev/vdb)
+# Environment (phase-a.sh and tests, outside a live session):
+#   BLUEFIN_INSTALLER_MEDIUM   the payload loop device (default: /run/bluefin-installer/loop)
+#   BLUEFIN_INSTALLER_OFFLINE=1  allow running outside rd.live.image
+#   BLUEFIN_INSTALLER_LOG      log file (default /run/bluefin-install.log)
+#   BLUEFIN_INSTALLER_FLATPAK_SOURCE  Flatpak installation to copy (default
+#                              /var/lib/flatpak; none copied if it has no repo/)
+#   BLUEFIN_INSTALLER_LIVE_ETC  where to read the live locale, keymap and
+#                              timezone files (default /etc; tests)
+set -euo pipefail
+
+target="${1:?usage: bluefin-sysinstall-post TARGET}"
+if [[ "${BLUEFIN_INSTALLER_OFFLINE:-0}" != 1 ]] && ! grep -qw rd.live.image /proc/cmdline; then
+    echo "ERROR: not running from the Bluefin LTS live ISO" >&2; exit 1
+fi
+EFI_LABEL="Bluefin LTS"
+
+exec > >(tee -a "${BLUEFIN_INSTALLER_LOG:-/run/bluefin-install.log}") 2>&1
+start=$(date +%s)
+printf '==> %s Bluefin LTS post-install for %s started\n' "$(date -Is)" "${target}"
+log() { printf '==> %s\n' "$*"; }
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+ESP_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+[[ -b "${target}" ]] || fail "${target} is not a block device"
+target="$(realpath "${target}")"
+
+# The payload: the read-only loop device bluefin-installer-live attached.
+src_disk="${BLUEFIN_INSTALLER_MEDIUM:-$(cat /run/bluefin-installer/loop 2>/dev/null || true)}"
+[[ -b "${src_disk}" ]] || fail "payload loop device not found (${src_disk:-none})"
+src_disk="$(realpath "${src_disk}")"
+[[ "${src_disk}" != "${target}" ]] || fail "${target} is the payload"
+[[ "$(cat "/sys/class/block/${src_disk##*/}/ro")" == 1 ]] || fail "payload ${src_disk} is not read-only"
+[[ "$(cat "/sys/class/block/${target##*/}/ro")" == 0 ]] || fail "${target} is read-only (the boot medium?)"
+
+udevadm settle
+esp="" boot="" root_part="" luks=0
+while read -r part; do
+    ptype="$(lsblk -rno PARTTYPE "${part}" | tr '[:upper:]' '[:lower:]')"
+    fstype="$(blkid -p -s TYPE -o value "${part}" || true)"
+    if [[ "${ptype}" == "${ESP_TYPE}" ]]; then esp="${part}"
+    elif [[ "${fstype}" == crypto_LUKS ]]; then root_part="${part}" luks=1
+    elif [[ "${fstype}" == xfs ]]; then root_part="${part}"
+    elif [[ "${fstype}" == ext4 ]]; then boot="${part}"
+    fi
+done < <(lsblk -rnpo NAME,TYPE "${target}" | awk '$2 == "part" { print $1 }')
+[[ -n "${esp}" && -n "${boot}" && -n "${root_part}" ]] \
+    || fail "expected an ESP, an ext4 /boot and a LUKS2 or xfs root on ${target} (esp=${esp:-none} boot=${boot:-none} root=${root_part:-none})"
+log "Target ESP=${esp} boot=${boot} root=${root_part} (medium ${src_disk})"
+
+work="$(mktemp -d /run/bluefin-install.XXXXXX)"
+mapper="bluefin-install-root-$$"
+cleanup() {
+    set +e
+    for m in "${work}"/mnt/*; do mountpoint -q "$m" && umount -R "$m"; done
+    [[ -e "/dev/mapper/${mapper}" ]] && cryptsetup close "${mapper}"
+    rm -rf "${work}"
+}
+trap cleanup EXIT
+mkdir -p "${work}/mnt/root" "${work}/mnt/boot" "${work}/mnt/efi"
+
+tpm2=0
+if [[ "${luks}" == 1 ]]; then
+    # utah:277-304: systemd-repart enrolled an empty passphrase (no key file
+    # was passed); the cryptsetup CLI cannot pass an empty one, libcryptsetup
+    # can. EL10's cryptsetup-libs 2.7 has the same soname.
+    luks_uuid="$(cryptsetup luksUUID "${root_part}")"
+    python3 - "${root_part}" "${mapper}" <<'PY'
+import ctypes, sys
+lib = ctypes.CDLL("libcryptsetup.so.12")
+lib.crypt_init.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_char_p]
+lib.crypt_load.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p]
+lib.crypt_activate_by_passphrase.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int,
+                                             ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32]
+lib.crypt_free.argtypes = [ctypes.c_void_p]
+cd = ctypes.c_void_p()
+if lib.crypt_init(ctypes.byref(cd), sys.argv[1].encode()) < 0:
+    sys.exit(f"crypt_init({sys.argv[1]}) failed")
+try:
+    if lib.crypt_load(cd, b"LUKS2", None) < 0:
+        sys.exit(f"{sys.argv[1]} is not LUKS2")
+    r = lib.crypt_activate_by_passphrase(cd, sys.argv[2].encode(), -1, b"", 0, 0)
+    if r < 0:
+        sys.exit(f"the empty passphrase does not unlock {sys.argv[1]} ({r})")
+finally:
+    lib.crypt_free(cd)
+PY
+    root_dev="/dev/mapper/${mapper}"
+    cryptsetup luksDump "${root_part}" | grep -q 'systemd-tpm2' && tpm2=1
+    log "root is LUKS2 ${luks_uuid} (TPM2 token: ${tpm2})"
+else
+    root_dev="${root_part}"
+    log "root is unencrypted (xfs)"
+fi
+
+# --- Give every copied filesystem a new identity (utah:311-352). -------------
+declare -A uuid_map
+new_fs_uuid() {
+    local dev="$1" fstype old new=""
+    fstype="$(blkid -p -s TYPE -o value "${dev}")"
+    old="$(blkid -p -s UUID -o value "${dev}")"
+    case "${fstype}" in
+        vfat)
+            new="$(python3 - "${dev}" <<'PY'
+import os, struct, sys
+dev = sys.argv[1]
+serial = struct.unpack("<I", os.urandom(4))[0]
+with open(dev, "r+b") as f:
+    bs = bytearray(f.read(512))
+    fat32 = bs[82:90] == b"FAT32   "
+    off = 0x43 if fat32 else 0x27
+    bs[off:off + 4] = struct.pack("<I", serial)
+    f.seek(0); f.write(bs)
+    if fat32:
+        bytes_per_sector = struct.unpack("<H", bs[11:13])[0]
+        backup = struct.unpack("<H", bs[50:52])[0]
+        if backup:
+            f.seek(backup * bytes_per_sector + off); f.write(struct.pack("<I", serial))
+print("%04X-%04X" % (serial >> 16, serial & 0xFFFF))
+PY
+)" ;;
+        ext4)
+            e2fsck -fy "${dev}" >/dev/null || [[ $? -le 1 ]] || fail "e2fsck failed on ${dev}"
+            tune2fs -U random "${dev}" >/dev/null ;;
+        xfs)
+            # LTS: xfs_admin -U generate rewrites the UUID offline (v5 sets
+            # the meta_uuid incompat flag, so metadata keeps its original
+            # stamp; kernel 6.12 handles it). It needs a clean log, which a
+            # copy of a filesystem mounted read-only has. Must run before any
+            # mount: xfs refuses a second filesystem with the live root's
+            # UUID ("Filesystem has duplicate UUID").
+            xfs_repair -n "${dev}" >/dev/null || fail "xfs_repair -n reports problems on ${dev}"
+            xfs_admin -U generate "${dev}" >/dev/null ;;
+        *) fail "unsupported filesystem ${fstype:-unknown} on ${dev}" ;;
+    esac
+    udevadm settle
+    [[ -n "${new}" ]] || new="$(blkid -p -s UUID -o value "${dev}")"
+    [[ -n "${old}" && -n "${new}" && "${old}" != "${new}" ]] || fail "UUID change on ${dev} did not take (${old} -> ${new})"
+    uuid_map["${old}"]="${new}"
+    log "${dev} (${fstype}): ${old} -> ${new}"
+}
+new_fs_uuid "${esp}"
+new_fs_uuid "${boot}"
+new_fs_uuid "${root_dev}"
+
+# --- Mount and fix up the copied boot configuration (utah:354-361). ----------
+mount "${root_dev}" "${work}/mnt/root"
+mount "${boot}" "${work}/mnt/boot"
+mount "${esp}" "${work}/mnt/efi"
+bootdir="${work}/mnt/boot"
+
+deployments=()
+for d in "${work}"/mnt/root/ostree/deploy/*/deploy/*; do
+    [[ -d "$d/etc" ]] && deployments+=("$d")
+done
+[[ ${#deployments[@]} -ge 1 ]] || fail "no ostree deployment on the copied root"
+log "deployments: ${deployments[*]#"${work}"/mnt/root/}"
+for d in "${deployments[@]}"; do
+    mid="$(cat "$d/etc/machine-id" 2>/dev/null || true)"
+    [[ -z "${mid}" || "${mid}" == uninitialized ]] || fail "the medium carries a machine-id (${mid}); it is not pristine"
+done
+
+# utah:391-418
+entry_dir="${bootdir}/loader/entries"
+shopt -s nullglob
+files=("${entry_dir}"/*.conf "${bootdir}"/grub2/*.cfg "${work}"/mnt/efi/EFI/*/*.cfg)
+for d in "${deployments[@]}"; do [[ -f "$d/etc/fstab" ]] && files+=("$d/etc/fstab"); done
+shopt -u nullglob
+for old in "${!uuid_map[@]}"; do
+    for f in "${files[@]}"; do
+        if grep -qF -- "${old}" "$f"; then
+            sed -i "s/${old}/${uuid_map[${old}]}/g" "$f"
+            log "rewrote ${old} in ${f#"${work}"/mnt/}"
+        fi
+    done
+done
+
+# utah:420-431
+if [[ "${luks}" == 1 ]]; then
+    options="discard"
+    [[ "${tpm2}" == 1 ]] && options="tpm2-device=auto,discard"
+    for entry in "${entry_dir}"/*.conf; do
+        [[ -f "${entry}" ]] || continue
+        sed -i "/^options /{/rd.luks.uuid=${luks_uuid}/!s/\$/ rd.luks.uuid=${luks_uuid} rd.luks.options=${luks_uuid}=${options}/}" "${entry}"
+        log "boot entry ${entry##*/}: $(sed -n 's/^options //p' "${entry}")"
+    done
+    for d in "${deployments[@]}"; do
+        printf 'luks-%s UUID=%s none %s\n' "${luks_uuid}" "${luks_uuid}" "${options}" >"$d/etc/crypttab"
+    done
+fi
+
+# --- Track the signed image, as the production LTS ISO does. -----------------
+# projectbluefin/iso iso_files/configure_lts_iso_anaconda.sh:153-157 (main
+# @7220e62) installs with --no-signature-verification and then runs, in
+# kickstart %post (chrooted into the new deployment):
+#   bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry IMAGE
+# bootc 1.17.1 (the LTS image's) implements that as (crates/lib/src, tag
+# v1.17.1): cli.rs:1554-1569 imgref_for_switch() builds the
+# OstreeImageReference {sigverify: ContainerPolicy, transport: registry};
+# cli.rs:1717-1730 switch() opens the ambient root "/" (no option for another
+# root) and calls deploy.rs:1423-1475 switch_origin_inplace(), which
+# serializes a fresh GKeyFile holding only [origin] container-image-reference=
+# (deploy.rs:1092-1101 origin_from_imageref, key from ostree-ext
+# container/deploy.rs:15) and atomically replaces <newest deployment>.origin
+# under sysroot/ostree/deploy/<first stateroot>/deploy/. ostree-ext
+# container/mod.rs:296-328 prints that reference as
+# ostree-image-signed:docker://IMAGE. Run from this live session, bootc would
+# act on the live root, not the target, so this writes the same bytes the same
+# way (new file + rename) into the mounted target's deployment. The file keeps
+# the copied origin's mode, owner and SELinux label.
+[[ ${#deployments[@]} -eq 1 ]] || fail "expected one deployment on the copied root, found ${#deployments[@]}"
+origin="${deployments[0]}.origin"
+[[ -f "${origin}" ]] || fail "no origin file for ${deployments[0]##*/}"
+old_ref="$(sed -n 's/^container-image-reference=//p' "${origin}")"
+case "${old_ref}" in
+    ostree-unverified-registry:*) image="${old_ref#ostree-unverified-registry:}" ;;
+    ostree-image-signed:docker://*) image="${old_ref#ostree-image-signed:docker://}" ;;
+    *) fail "unexpected origin ${old_ref:-none} in ${origin##*/}" ;;
+esac
+new_ref="ostree-image-signed:docker://${image}"
+tmp_origin="$(mktemp "${origin%/*}/.bluefin-origin.XXXXXX")"
+printf '[origin]\ncontainer-image-reference=%s\n' "${new_ref}" >"${tmp_origin}"
+chmod --reference="${origin}" "${tmp_origin}"
+chown --reference="${origin}" "${tmp_origin}"
+origin_label="$(getfattr --absolute-names --only-values -n security.selinux "${origin}" 2>/dev/null | tr -d '\0' || true)"
+[[ -z "${origin_label}" ]] || setfattr -n security.selinux -v "${origin_label}" "${tmp_origin}"
+mv -f "${tmp_origin}" "${origin}"
+log "origin ${origin##*/}: ${old_ref} -> ${new_ref}"
+
+# LTS: grow xfs (online; xfs cannot be grown offline). utah:433 used btrfs.
+xfs_growfs "${work}/mnt/root" >/dev/null
+log "root filesystem grown: $(df -h --output=size "${work}/mnt/root" | tail -1 | tr -d ' ')"
+
+# LTS addition: restore SELinux labels on what this script wrote, from the
+# copied deployment's policy. sed -i and the
+# crypttab redirect create new inodes that would otherwise carry whatever
+# context the live process had.
+# Policy of the copied deployment (identical to the live session's image).
+# shellcheck disable=SC1091,SC2153
+selinuxtype="$(. "${deployments[0]}/etc/selinux/config" && echo "${SELINUXTYPE}")"
+fc="${deployments[0]}/etc/selinux/${selinuxtype}/contexts/files/file_contexts"
+[[ -f "${fc}" ]] || fc="${deployments[0]}/usr/etc/selinux/${selinuxtype}/contexts/files/file_contexts"
+[[ -f "${fc}" ]] || fail "no file_contexts in the copied deployment"
+setfiles -F -r "${work}/mnt" "${fc}" "${bootdir}"
+for d in "${deployments[@]}"; do
+    relabel=()
+    for f in "$d/etc/fstab" "$d/etc/crypttab"; do [[ -e "$f" ]] && relabel+=("$f"); done
+    [[ ${#relabel[@]} -eq 0 ]] || setfiles -F -r "$d" "${fc}" "${relabel[@]}"
+done
+log "SELinux labels restored on /boot and the deployments' fstab/crypttab"
+
+# --- Language, keyboard and timezone from the live session. ------------------
+# gnome-setup's language and keyboard pages set them in the live session's
+# systemd-localed, which writes /etc/locale.conf, /etc/vconsole.conf and
+# /etc/X11/xorg.conf.d/00-keyboard.conf. systemd-sysinstall reads the locale
+# (its environment), the keymap (/etc/vconsole.conf) and the timezone
+# (/etc/localtime) into firstboot.* credentials (hanthor/systemd 04591afb
+# src/sysinstall/sysinstall.c:1351-1441) but installs credentials only next to
+# a kernel image (:1630-1640): with --install-kernel=no it logs "Not installing
+# a kernel image, hence not installing 3 credentials either." and the target
+# booted with LANG=C.UTF-8 and no keymap. So copy the files localed wrote into
+# the deployment's /etc, byte for byte, where the installed localed, the
+# console setup, GDM and GNOME Initial Setup read them; ostree's /etc merge
+# keeps them on upgrades. A file the live session does not have is left alone
+# on the target (the image ships none of the four). The live ISO always has an
+# /etc/localtime (-> /usr/share/zoneinfo/UTC from boot, or the zone someone
+# set there; gnome-setup's installer flow has no timezone page), so the target
+# always gets one, written as the relative symlink timedated writes. UTC is
+# copied too: a missing /etc/localtime means UTC to glibc and systemd as well,
+# the live session cannot tell its default from a UTC someone picked, and
+# GNOME Initial Setup's timezone page (geolocation) sets the zone on first
+# boot either way. Each file is written to a temporary name with mode 0644,
+# owner root and the label the copied deployment's policy gives the final
+# path, then renamed over it.
+live_etc="${BLUEFIN_INSTALLER_LIVE_ETC:-/etc}"
+etc_label() { # $1: path below the deployment, $2: matchpathcon -m type
+    local label
+    label="$(matchpathcon -n -m "$2" -f "${fc}" "/$1")" || fail "no SELinux label for /$1 in ${fc##*/}"
+    [[ "${label}" == *:*:*:* ]] || fail "no SELinux label for /$1 in ${fc##*/} (${label})"
+    printf '%s' "${label}"
+}
+etc_dir() { # $1: deployment, $2: directory below it; creates and labels it
+    local rel="$2" parent
+    [[ -d "$1/${rel}" ]] && return 0
+    parent="${rel%/*}"
+    [[ "${parent}" == "${rel}" ]] || etc_dir "$1" "${parent}"
+    mkdir -m 0755 "$1/${rel}"
+    setfattr -h -n security.selinux -v "$(etc_label "${rel}" dir)" "$1/${rel}"
+    log "created /${rel} ($(getfattr -h --absolute-names --only-values -n security.selinux "$1/${rel}" | tr -d '\0'))"
+}
+etc_install() { # $1: deployment, $2: path below it; from ${live_etc}
+    local rel="$2" src="${live_etc}/${2#etc/}" dst="$1/$2" tmp
+    tmp="$(mktemp "${dst%/*}/.bluefin-${rel##*/}.XXXXXX")"
+    cat "${src}" >"${tmp}"
+    chmod 0644 "${tmp}"
+    chown 0:0 "${tmp}"
+    setfattr -n security.selinux -v "$(etc_label "${rel}" file)" "${tmp}"
+    mv -f "${tmp}" "${dst}"
+    log "/${rel}: $( (grep -E -v '^[[:space:]]*(#|$)' "${dst}" || true) | tr -s ' \t\n' ' ')($(stat -c '%a %u:%g' "${dst}") $(getfattr --absolute-names --only-values -n security.selinux "${dst}" | tr -d '\0'))"
+}
+valid_env_file() { # localed's format: comments, blank lines, KEY=VALUE
+    grep -E -v -q '^([[:space:]]*(#.*)?|[A-Za-z_][A-Za-z0-9_]*=.*)$' "$1" && return 1
+    grep -E -q '^[A-Za-z_][A-Za-z0-9_]*=.' "$1"
+}
+for rel in etc/locale.conf etc/vconsole.conf etc/X11/xorg.conf.d/00-keyboard.conf; do
+    src="${live_etc}/${rel#etc/}"
+    if [[ ! -e "${src}" && ! -L "${src}" ]]; then
+        log "/${rel}: not set in the live session; the target keeps its default"
+        continue
+    fi
+    [[ -f "${src}" && ! -L "${src}" ]] || fail "live ${src} is not a regular file"
+    if [[ "${rel}" == */00-keyboard.conf ]]; then
+        grep -q '^Section "InputClass"' "${src}" || fail "live ${src} has no InputClass section"
+    else
+        valid_env_file "${src}" || fail "live ${src} is not a KEY=VALUE file: $(head -c 200 "${src}")"
+    fi
+    for d in "${deployments[@]}"; do
+        etc_dir "$d" "${rel%/*}"
+        etc_install "$d" "${rel}"
+    done
+done
+src="${live_etc}/localtime"
+if [[ -L "${src}" ]]; then
+    zone_link="$(readlink "${src}")"
+    zone="${zone_link#*/usr/share/zoneinfo/}"
+    [[ "${zone}" != "${zone_link}" && "${zone}" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || fail "live ${src} -> ${zone_link} is not a zoneinfo link"
+    for d in "${deployments[@]}"; do
+        [[ -f "$d/usr/share/zoneinfo/${zone}" ]] || fail "timezone ${zone} is not in the copied deployment"
+        tmp="$d/etc/.bluefin-localtime.$$"
+        ln -s "../usr/share/zoneinfo/${zone}" "${tmp}"
+        setfattr -h -n security.selinux -v "$(etc_label etc/localtime lnk_file)" "${tmp}"
+        mv -Tf "${tmp}" "$d/etc/localtime"
+        log "/etc/localtime -> $(readlink "$d/etc/localtime") ($(getfattr -h --absolute-names --only-values -n security.selinux "$d/etc/localtime" | tr -d '\0'))"
+    done
+elif [[ -e "${src}" ]]; then
+    fail "live ${src} is not a symlink"
+else
+    # Not reached from the live ISO (it always has one); kept for other live
+    # environments and BLUEFIN_INSTALLER_LIVE_ETC.
+    log "/etc/localtime: not set in the live session; the target keeps its default (UTC until GNOME Initial Setup sets one)"
+fi
+
+# --- System Flatpaks from the live medium, as the production LTS ISO does. ---
+# projectbluefin/iso iso_files/configure_lts_iso_anaconda.sh:166-174 (main
+# @7220e62), install-flatpaks.ks, %post --nochroot:
+#   rsync -aAXUHKP /var/lib/flatpak /mnt/sysimage/ostree/deploy/default/deploy/$deployment.0/var/lib/
+# That path is the stateroot's /var: anaconda bind-mounts
+# ostree/deploy/<stateroot>/var on the deployment's /var before %post
+# (rhinstaller/anaconda pyanaconda/modules/payloads/payload/rpm_ostree/
+# installation.py _handle_var_mount_point). The target here is not set up
+# that way, so the copy goes straight to ostree/deploy/<stateroot>/var/lib,
+# which ostree mounts at /var on boot. Same rsync flags; stdout (-P's
+# per-file progress) is dropped from the log. The live /var/lib/flatpak is
+# titanoboa's rootfs-include-flatpaks result for build-iso.sh's FLATPAKS_FILE:
+# the apps and runtimes plus the flathub remote in repo/config, all carried by
+# the copy (the kickstart adds no other remote or repo config). rsync -X brings
+# the live labels; setfiles then sets what the copied deployment's policy
+# says, like the rest of this script.
+flatpak_src="${BLUEFIN_INSTALLER_FLATPAK_SOURCE:-/var/lib/flatpak}"
+flatpak_src="${flatpak_src%/}"
+if [[ -d "${flatpak_src}/repo" ]]; then
+    stateroot="${deployments[0]%/deploy/*}"
+    [[ -d "${stateroot}/var" ]] || fail "no stateroot var at ${stateroot#"${work}"/mnt/}/var"
+    var_lib="${stateroot}/var/lib"
+    flatpak_relabel="${var_lib}/flatpak"
+    if [[ ! -d "${var_lib}" ]]; then
+        mkdir -p "${var_lib}"
+        flatpak_relabel="${var_lib}"
+    fi
+    # Size on the target: recorded at build time for the live medium's tree
+    # (bluefin-installer-flatpak-size; not `du -x`, which on the live overlay
+    # skips every file from the squashfs). The root partition was already sized
+    # for it (bluefin-installer-definitions SizeMinBytes=), so this is the last
+    # guard before rsync, with 256 MiB to spare for the first boot.
+    need=""
+    if [[ "${flatpak_src}" == /var/lib/flatpak ]]; then
+        need="$(cat /usr/share/bluefin-installer/flatpak-bytes 2>/dev/null || true)"
+    fi
+    [[ "${need}" =~ ^[1-9][0-9]*$ ]] || need="$(/usr/libexec/bluefin-installer-flatpak-size "${flatpak_src}")"
+    avail="$(df -B1 --output=avail "${var_lib}" | tail -1 | tr -d ' ')"
+    (( need + (256 << 20) < avail )) || fail "Flatpaks need $(( need >> 20 )) MiB (+256 MiB spare), the target root has $(( avail >> 20 )) MiB free"
+    log "copying system Flatpaks: ${flatpak_src} ($(( need >> 20 )) MiB) -> ${var_lib#"${work}"/mnt/root/}/flatpak"
+    rsync -aAXUHKP "${flatpak_src}" "${var_lib}/" >/dev/null
+    setfiles -F -r "${stateroot}" "${fc}" "${flatpak_relabel}"
+    log "system Flatpaks copied: $(find "${var_lib}/flatpak/app" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l) apps, $(find "${var_lib}/flatpak/runtime" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l) runtimes; labels set from the deployment's policy"
+else
+    log "no Flatpaks on the live medium (${flatpak_src}/repo missing); none copied"
+fi
+
+# utah:436-451, arch-aware shim name.
+loader=""
+for candidate in "${work}"/mnt/efi/EFI/*/shimx64.efi "${work}"/mnt/efi/EFI/*/shimaa64.efi; do
+    [[ "${candidate}" == */EFI/BOOT/* ]] && continue
+    [[ -f "${candidate}" ]] && { loader="${candidate#"${work}"/mnt/efi}"; break; }
+done
+sync
+umount -R "${work}/mnt/efi"
+umount -R "${work}/mnt/boot"
+umount -R "${work}/mnt/root"
+[[ "${luks}" == 0 ]] || cryptsetup close "${mapper}"
+
+if [[ -n "${loader}" && -d /sys/firmware/efi/efivars && "${BLUEFIN_INSTALLER_NO_EFIVARS:-0}" != 1 ]]; then
+    efibootmgr --create --disk "${target}" --part "$(lsblk -rno PARTN "${esp}")" --label "${EFI_LABEL}" \
+        --loader "$(tr / '\\' <<<"${loader}")" >/dev/null
+    log "firmware boot entry: ${EFI_LABEL} -> ${loader}"
+fi
+log "Bluefin LTS post-install for ${target} finished in $(( $(date +%s) - start ))s"
