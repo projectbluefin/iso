@@ -7,7 +7,7 @@
 # Builders must be CentOS Stream 10: the binaries link glibc, and a Fedora
 # builder (Utah's, utah:11) would produce binaries needing a newer glibc than
 # EL10's 2.39.
-ARG BUILDER_IMAGE=quay.io/centos/centos:stream10
+ARG BUILDER_IMAGE=quay.io/centos/centos:stream10@sha256:abf577fce5826c48210096f341287db694188426dcc0f8b68a02d0d96b936d33
 # The COPR LTS takes GNOME 50 from (bluefin-lts build_scripts/overrides/base/
 # 10-packages-image-base.sh): gnome-setup must build against the same GTK
 # 4.22 / libadwaita 1.9 the image runs.
