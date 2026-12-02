@@ -1,0 +1,24 @@
+# Restore SELinux labels on files an initrd hook wrote into the live
+# root's tmpfs upper layer before the policy was loaded (Ventoy: /etc tmpfs_t,
+# ldconfig and systemd-hwdb-update failing, livesys' sudo/passwd setup denied).
+# See /usr/libexec/bluefin-installer-relabel. Live ISO only; ships only in the
+# ISO's rootfs.
+[Unit]
+Description=Bluefin LTS live ISO: restore SELinux labels written before policy load
+ConditionKernelCommandLine=rd.live.image
+ConditionSecurity=selinux
+DefaultDependencies=no
+Conflicts=shutdown.target
+After=systemd-remount-fs.service
+Before=sysinit.target shutdown.target ldconfig.service systemd-hwdb-update.service
+Before=systemd-sysusers.service systemd-tmpfiles-setup.service systemd-udevd.service
+Before=systemd-journal-catalog-update.service systemd-update-done.service
+Before=livesys.service livesys-late.service bluefin-installer-live.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/bluefin-installer-relabel
+
+[Install]
+WantedBy=sysinit.target

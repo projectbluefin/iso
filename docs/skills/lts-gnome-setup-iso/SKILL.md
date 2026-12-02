@@ -46,3 +46,9 @@ for f in hack/lts-gnome-setup/*.sh tests/lts-gnome-setup/*.sh; do bash -n "$f"; 
 - Flatpak space is counted per inode (`bluefin-installer-flatpak-size`), not `du -x`, which skips squashfs files on the live overlay. It becomes the root's `SizeMinBytes=`, so a too-small disk is refused before anything is written.
 - Rootless tests need `SYSINSTALL_TREE` (an extracted `payload/sysinstall.tar`) and the LTS image: `rootless-copyblocks.sh`, `flatpak-space.sh` take a work dir; `origin-sigpolicy.sh`, `locale-copy.sh` take none.
 - `sudo hack/lts-gnome-setup/phase-a.sh WORKDIR EVIDENCE_DIR` runs the real install step on the host (encrypted and plain legs into sparse targets). Use `REPART=sidebuilt` where the host's systemd-repart is older than the side-built one (CI does; the host then needs no systemd-repart, and Ubuntu 24.04's 255 has no `--list-devices`). Its `disk.raw` and `disk.raw.json` are the ISO payload.
+
+## Live session
+
+- `bluefin-installer-live.service` runs before GDM on `rd.live.image` only: `bluefin-installer-medium` marks every disk under the live root read-only by MAJ:MIN (CD, dd'd stick, Ventoy's dm map, iso-scan loop), the payload is attached read-only, definitions go to `/run/bluefin-installer/`, gnome-setup autostarts.
+- Ventoy's pre-pivot hook writes `/etc` before the policy loads (tmpfs_t); `bluefin-installer-relabel` restorecons the overlay's upper-layer paths early in boot.
+- `medium-ro.sh` and `relabel-paths.sh` run without root against fake sysfs and stubbed tools.
