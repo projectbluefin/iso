@@ -55,3 +55,4 @@ The current Titanoboa `main` action accepts only `image-ref` and `iso-dest`; usi
 - [Architecture](../../architecture.md)
 - [QA](../../qa.md)
 - [Contributor workflow](../../contributing.md)
+- [LTS gnome-setup ISO](../lts-gnome-setup-iso/SKILL.md)

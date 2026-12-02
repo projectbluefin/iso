@@ -47,6 +47,7 @@ Do not use this skill for implementation changes that belong in the workflow fil
 - `build-iso-lts.yml` — builds the LTS ISO variants; this workflow is intentionally left without a schedule because the LTS base image currently breaks Anaconda.
 - `build-iso-lts-hwe.yml` — builds the LTS-HWE production variants.
 - `build-iso-lts-hwe-testing.yml` — the only authorized workflow for `lts-hwe-testing` tags.
+- `build-iso-lts-gnome-setup-testing.yml` — builds the LTS live ISO with the gnome-setup installer (not Anaconda) on its own, manual and weekly, into the testing bucket only as `bluefin-lts-gnome-setup-testing-x86_64.iso`; never promoted. See `lts-gnome-setup-iso/SKILL.md`.
 - `build-iso-all.yml` — orchestrates the stable and LTS-HWE variants.
 - `reusable-build-iso-anaconda.yml` — contains the shared matrix, build, torrent, and prerelease logic.
 - `promote-iso.yml` — promotes testing artifacts into the production R2 bucket and GitHub release.

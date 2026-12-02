@@ -52,3 +52,10 @@ for f in hack/lts-gnome-setup/*.sh tests/lts-gnome-setup/*.sh; do bash -n "$f"; 
 - `bluefin-installer-live.service` runs before GDM on `rd.live.image` only: `bluefin-installer-medium` marks every disk under the live root read-only by MAJ:MIN (CD, dd'd stick, Ventoy's dm map, iso-scan loop), the payload is attached read-only, definitions go to `/run/bluefin-installer/`, gnome-setup autostarts.
 - Ventoy's pre-pivot hook writes `/etc` before the policy loads (tmpfs_t); `bluefin-installer-relabel` restorecons the overlay's upper-layer paths early in boot.
 - `medium-ro.sh` and `relabel-paths.sh` run without root against fake sysfs and stubbed tools.
+
+## ISO build and testing channel
+
+- `iso_files/configure_lts_iso_gnome_setup.sh` is the titanoboa hook: removes anaconda and the embedded container store, trims live-only weight, installs the side-built tools, gnome-setup and `iso_files/lts-gnome-setup/`, adds disk.raw, enables the live units. Inputs are staged under `/app/lts-gnome-setup/`.
+- Local build (root): `build-payload.sh`, then `phase-a.sh WORK EVID`, then `build-iso.sh WORK OUT.iso EVID`. It uses titanoboa @840217d plus four patches in a scratch checkout (no container embed, no `enforcing=0`, xz squashfs, literal boot paths for Ventoy) and fails above `MAX_ISO_BYTES` (8 GB stick). x86_64 only (x86 BCJ).
+- `.github/workflows/build-iso-lts-gnome-setup-testing.yml` (manual + Mondays) runs the same sequence and uploads `bluefin-lts-gnome-setup-testing-x86_64.iso` and `-CHECKSUM` to the testing bucket, public at https://projectbluefin.dev/bluefin-lts-gnome-setup-testing-x86_64.iso. Keep `-testing-` in the name: `promote-iso.yml` drops `*-testing-*` first, so this ISO never reaches production. PRs touching these paths build it without uploading.
+- Test an ISO in a VM: install encrypted and plain, boot the installed system, check `bootc status` shows the signed image. CI does not boot it.

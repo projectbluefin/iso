@@ -74,6 +74,7 @@ before this breakage. They must not be overwritten.
   build-iso-lts.yml                # Caller: 4 LTS ISOs — DISABLED (see above)
   build-iso-lts-hwe.yml            # Caller: 2 LTS-HWE ISOs (amd64/arm64 × main)
   build-iso-lts-hwe-testing.yml    # Caller: 2 LTS-HWE testing ISOs — weekly schedule (ONLY authorized testing workflow)
+  build-iso-lts-gnome-setup-testing.yml  # LTS ISO with the gnome-setup installer → testing bucket only (weekly)
   build-iso-all.yml                # Orchestrator: calls stable + lts-hwe in parallel
   reusable-build-iso-anaconda.yml  # Core build logic (matrix, build, prerelease)
   promote-iso.yml                  # Promotes testing → production R2 + GitHub release
@@ -82,8 +83,11 @@ before this breakage. They must not be overwritten.
 iso_files/
   configure_iso_anaconda.sh        # Hook for Stable ISOs
   configure_lts_iso_anaconda.sh    # Hook for LTS and LTS-HWE ISOs
+  configure_lts_iso_gnome_setup.sh # Hook for the LTS gnome-setup ISO
+  lts-gnome-setup/                 # Its live-session files
 hack/
   local-iso-build.sh               # Local development ISO build script
+  lts-gnome-setup/                 # LTS gnome-setup ISO: payload, installer and ISO build (docs/skills/lts-gnome-setup-iso)
 just/
   bluefin-apps.just                # Application management recipes
   bluefin-system.just              # System management recipes

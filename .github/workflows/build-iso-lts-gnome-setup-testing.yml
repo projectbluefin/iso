@@ -1,0 +1,179 @@
+---
+name: Build LTS gnome-setup Testing ISO
+# The Bluefin LTS live ISO whose installer is gnome-setup (systemd-sysinstall
+# block-copying a bootc disk.raw payload) instead of Anaconda. Built side by
+# side with build-iso-lts.yml, which it does not change.
+#
+# Uploads only to the testing bucket, as bluefin-lts-gnome-setup-testing-x86_64.iso
+# and its -CHECKSUM (public at https://projectbluefin.dev/). The "-testing-" in
+# the name keeps promote-iso.yml from copying it to production: every variant's
+# filter drops '*-testing-*' first. No torrent and no prerelease.
+#
+# Pull requests that touch its sources build it without uploading.
+# amd64 only: the squashfs uses the x86 BCJ filter (titanoboa patch 0003).
+# Procedure and local equivalent: docs/skills/lts-gnome-setup-iso/SKILL.md
+on:
+  workflow_dispatch:
+    inputs:
+      upload_artifacts:
+        description: 'Upload the ISO as a job artifact'
+        type: boolean
+        default: false
+      upload_r2:
+        description: 'Upload the ISO to the Cloudflare R2 testing bucket'
+        type: boolean
+        default: true
+  schedule:
+    - cron: '47 7 * * 1'  # Every Monday at 07:47 UTC
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-iso-lts-gnome-setup-testing.yml'
+      - 'hack/lts-gnome-setup/**'
+      - 'iso_files/configure_lts_iso_gnome_setup.sh'
+      - 'iso_files/lts-gnome-setup/**'
+      - 'tests/lts-gnome-setup/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SOURCE_IMAGE: ghcr.io/ublue-os/bluefin:lts
+  ISO_NAME: bluefin-lts-gnome-setup-testing-x86_64
+
+jobs:
+  checks:
+    name: Unit tests and shell syntax
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: medium.py unit tests
+        run: python3 -m unittest discover -s tests/lts-gnome-setup
+
+      - name: bash -n
+        run: |
+          set -euo pipefail
+          for f in hack/lts-gnome-setup/*.sh tests/lts-gnome-setup/*.sh \
+                   iso_files/configure_lts_iso_gnome_setup.sh iso_files/lts-gnome-setup/usr/libexec/*; do
+            bash -n "${f}"
+          done
+
+  build:
+    name: Build ISO (amd64)
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      packages: read
+    env:
+      # The scripts' 15 GB free-space floor is for workstations; a runner is
+      # thrown away afterwards.
+      MIN_FREE_GB: "5"
+    steps:
+      # WORK is set here, not in env:, so it is absolute with no '..' (runner
+      # is not available in job env, and upload-artifact rejects '..' paths).
+      # It sits beside the checkout, on the same disk.
+      - name: Set the work directory
+        run: echo "WORK=$(dirname "${GITHUB_WORKSPACE}")/lts-gnome-setup-work" >>"${GITHUB_ENV}"
+
+      - name: Maximize build space
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6 # master@2025-10-10 (untagged)
+        with:
+          extra-squeeze: "true"
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Setup Just
+        uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+
+      - name: Install host tools
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -y
+          # phase-a.sh: mksquashfs (REPART=sidebuilt: no host systemd-repart;
+          # Ubuntu's 255 has no --list-devices); build-raw-image.sh: xfs_info
+          # for its evidence; build-iso.sh: xorriso for the ISO report.
+          sudo apt-get install -y squashfs-tools xfsprogs xorriso
+          mkdir -p "${WORK}/evidence"
+          df -h / "${WORK}"
+
+      - name: Build the installer payload (rootless)
+        run: |
+          set -euxo pipefail
+          hack/lts-gnome-setup/build-payload.sh "${WORK}/evidence/payload"
+          # The builder layers are not needed again on this runner.
+          podman system reset --force
+          df -h /
+
+      - name: Pull the LTS image into root's storage
+        run: |
+          set -euxo pipefail
+          sudo podman pull "${SOURCE_IMAGE}"
+          sudo podman image inspect "${SOURCE_IMAGE}" --format '{{.Id}} {{.Digest}}'
+
+      - name: Phase A (disk.raw and the install step)
+        run: |
+          set -euxo pipefail
+          sudo env MIN_FREE_GB="${MIN_FREE_GB}" REPART=sidebuilt SOURCE_IMAGE="${SOURCE_IMAGE}" \
+            hack/lts-gnome-setup/phase-a.sh "${WORK}" "${WORK}/evidence/phase-a"
+          df -h /
+
+      - name: Build ISO
+        run: |
+          set -euxo pipefail
+          sudo env PATH="${PATH}" MIN_FREE_GB="${MIN_FREE_GB}" SOURCE_IMAGE="${SOURCE_IMAGE}" \
+            hack/lts-gnome-setup/build-iso.sh "${WORK}" "${WORK}/output/${ISO_NAME}.iso" "${WORK}/evidence/iso"
+          sudo chown -R "$(id -u):$(id -g)" "${WORK}/output"
+          (cd "${WORK}/output" && sha256sum "${ISO_NAME}.iso" | tee "${ISO_NAME}.iso-CHECKSUM")
+
+      - name: Make the build evidence readable
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "${WORK}/evidence" || true
+
+      - name: Upload build evidence
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: evidence-${{ github.run_id }}-lts-gnome-setup-amd64
+          if-no-files-found: warn
+          path: ${{ env.WORK }}/evidence
+
+      - name: Upload ISO artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_artifacts
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: iso-${{ github.run_id }}-lts-gnome-setup-amd64
+          if-no-files-found: error
+          path: ${{ env.WORK }}/output
+
+      - name: Set up Homebrew
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.upload_r2)
+        uses: Homebrew/actions/setup-homebrew@8f52032f943acddc1c5670f437b94e031e78afc0 # master
+
+      - name: Install rclone
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.upload_r2)
+        run: brew install rclone
+
+      - name: Upload to CloudFlare (testing bucket)
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.upload_r2)
+        shell: bash
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID_2025 }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY_2025 }}
+          RCLONE_CONFIG_R2_REGION: auto
+          RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT_2025 }}
+        run: |
+          set -euo pipefail
+          case "${ISO_NAME}" in *-testing-*) ;; *) echo "ISO_NAME must contain -testing-" >&2; exit 1 ;; esac
+          rclone copy --log-level INFO --checksum "${WORK}/output" R2:testing
