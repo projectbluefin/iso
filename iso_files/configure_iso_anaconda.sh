@@ -55,6 +55,17 @@ systemctl --global disable ublue-user-setup.service
 
 # Configure Anaconda
 
+# Anaconda mounts the target at /mnt/sysroot and runs
+# `systemd-tmpfiles --root=/mnt/sysroot`. In bootc images /mnt is a symlink
+# to var/mnt. systemd 262 resolves --root to /var/mnt/sysroot for its SELinux
+# label context but keeps /mnt/sysroot/... for the entries, refuses the
+# relabel, and exits 73, which fails the install. Fedora live media has a
+# real /mnt directory, so use one here too. No-op when /mnt is already one.
+if [[ -L /mnt ]]; then
+    rm -f /mnt
+    mkdir -m 0755 /mnt
+fi
+
 # Install Anaconda, Webui if >= F42
 SPECS=(
     "libblockdev-btrfs"
