@@ -1,6 +1,6 @@
 ---
 name: workflow-map
-version: "1.0"
+version: "1.1"
 last_updated: 2026-12-05
 tags: [workflows, iso, build]
 description: "Use when you need to understand how the Bluefin ISO builder workflows fit together or update workflow documentation for this repository."
@@ -64,3 +64,4 @@ Do not use this skill for implementation changes that belong in the workflow fil
 - Only `variant: stable` promotion is safe until the LTS issue is resolved.
 - Flatpak lists are assembled at build time from `projectbluefin/common`'s `*system-flatpaks.Brewfile` files.
 - Stable ISO artifacts are named `bluefin-classic-stable-x86_64.iso` (`main`) and `bluefin-classic-nvidia-stable-x86_64.iso` (`nvidia-open`) in `reusable-build-iso-anaconda.yml`, while still building from `ghcr.io/ublue-os/bluefin:stable` and `ghcr.io/ublue-os/bluefin-nvidia-open:stable`.
+- Stable promotion matches only `bluefin-classic-stable-*` and `bluefin-classic-nvidia-stable-*` in the R2 filter (ISO, checksum, torrent, and manifest) and `bluefin-classic-stable-*.iso.torrent*` / `bluefin-classic-nvidia-stable-*.iso.torrent*` in prerelease asset selection. Pre-rename `bluefin-stable-*` and `bluefin-nvidia-open-stable-*` testing objects are excluded because they are older than the production legacy ISOs, and `rclone copy` leaves those legacy production objects untouched.

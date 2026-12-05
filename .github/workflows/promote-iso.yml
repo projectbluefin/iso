@@ -121,9 +121,16 @@ jobs:
           FILTER_FILE="${RUNNER_TEMP}/rclone-filter-${{ inputs.variant }}.txt"
           case "${{ inputs.variant }}" in
             stable)
+              # The pre-rename bluefin-stable-* and bluefin-nvidia-open-stable-*
+              # objects still sit in the testing bucket from older builds.
+              # Matching only Classic names prevents `rclone copy` from
+              # overwriting the legacy production URLs with stale copies.
               printf '%s\n' \
                 '- *-testing-*' \
-                '+ *-stable-*.iso*' \
+                '+ bluefin-classic-stable-*.iso*' \
+                '+ bluefin-classic-nvidia-stable-*.iso*' \
+                '+ bluefin-classic-stable-*.manifest.json' \
+                '+ bluefin-classic-nvidia-stable-*.manifest.json' \
                 '- *' > "${FILTER_FILE}"
               ;;
             lts)
@@ -162,7 +169,7 @@ jobs:
             case "${{ inputs.variant }}" in
               stable)
                 case "${asset_name}" in
-                  *-stable-*.iso.torrent|*-stable-*.iso.torrent-CHECKSUM)
+                  bluefin-classic-stable-*.iso.torrent*|bluefin-classic-nvidia-stable-*.iso.torrent*)
                     SOURCE_VARIANT_ASSET_COUNT=$((SOURCE_VARIANT_ASSET_COUNT + 1))
                     ;;
                 esac
@@ -305,7 +312,7 @@ jobs:
             case "${{ inputs.variant }}" in
               stable)
                 case "${name}" in
-                  *-stable-*.iso.torrent|*-stable-*.iso.torrent-CHECKSUM)
+                  bluefin-classic-stable-*.iso.torrent*|bluefin-classic-nvidia-stable-*.iso.torrent*)
                     cp "${file}" "${SELECTED_DIR}/"
                     ;;
                 esac

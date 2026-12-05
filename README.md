@@ -314,17 +314,20 @@ The `promote-iso.yml` workflow allows controlled promotion of ISOs from testing 
 
 | Variant | ISOs Promoted | Use Case |
 |---------|--------------|----------|
-| **stable** | • Stable ISOs (`*-stable-*.iso*`) | Regular stable release cycle |
+| **stable** | • Classic ISOs (`bluefin-classic-stable-*` and `bluefin-classic-nvidia-stable-*`; includes `.iso`, checksum, torrent, and manifest companions; legacy `bluefin-stable-*` and `bluefin-nvidia-open-stable-*` are excluded) | Regular stable release cycle |
 | **lts** | • LTS ISOs (`*-lts-*.iso*`)<br/>• LTS-HWE ISOs (`*-lts-hwe-*.iso*`)<br/>• GDX ISOs (`*-dx-lts-*.iso*`) | LTS release cycle (currently unsafe — see above) |
 | **lts-hwe** | • LTS-HWE ISOs (`*-lts-hwe-*.iso*`, excludes testing) | LTS-HWE-only release |
 
 #### Important Notes
 
 - **Dry run is enabled by default** - Always preview before promoting
-- **rclone sync is used** - Files in testing will mirror to production:
-  - New files are copied
+- **rclone copy is used** - Matching files in testing are copied to production:
+  - New files are added
   - Updated files are replaced
-  - Files not in testing (matching the filter) are removed from production
+  - Production files that do not match the filter are left in place
+- **Legacy stable URLs** - Pre-rename `bluefin-stable-*` and
+  `bluefin-nvidia-open-stable-*` objects are excluded from stable promotion, so
+  stale testing copies cannot overwrite the legacy production ISOs
 - **Selective promotion** - Promote stable and LTS independently
 - **Checksums included** - `.iso-CHECKSUM` files are automatically included
 

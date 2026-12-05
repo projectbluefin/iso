@@ -194,9 +194,10 @@ find common -iname "*system-flatpaks.Brewfile" -exec cat '{}' ';' \
 
 ## Promote Workflow
 
-`promote-iso.yml` is manual-only (`workflow_dispatch`). Uses `rclone sync` to copy
+`promote-iso.yml` is manual-only (`workflow_dispatch`). Uses `rclone copy` to copy
 from the testing bucket to the production bucket (`R2_PROD:bluefin`), then converts
-the GitHub prerelease to a full release.
+the GitHub prerelease to a full release. Existing production objects that do not
+match the filter are left in place.
 
 Inputs:
 - `variant`: `stable`, `lts`, or `lts-hwe`
@@ -207,7 +208,7 @@ Filter patterns per variant:
 
 | Variant   | Files matched                                                              |
 |-----------|----------------------------------------------------------------------------|
-| `stable`  | `*-stable-*.iso*`                                                         |
+| `stable`  | `bluefin-classic-stable-*` and `bluefin-classic-nvidia-stable-*` (ISO, checksum, torrent, manifest; excludes legacy `bluefin-stable-*` and `bluefin-nvidia-open-stable-*`) |
 | `lts`     | `*-lts-*.iso*`, `*-lts-hwe-*.iso*`, `*-dx-lts-*.iso*`                   |
 | `lts-hwe` | `*-lts-hwe-*.iso*` (excludes `*-lts-hwe-testing-*`)                      |
 
