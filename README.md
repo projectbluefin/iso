@@ -235,7 +235,7 @@ Built ISOs are uploaded to:
 
 ISO naming format: `{image-name}-{version}-{arch}.iso`
 
-Example: `bluefin-stable-x86_64.iso`
+Example: `bluefin-classic-stable-x86_64.iso`
 
 ## ISO Release Pipeline
 

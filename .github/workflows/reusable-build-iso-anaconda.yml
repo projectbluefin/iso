@@ -162,7 +162,22 @@ jobs:
           image_name=$(just image_name "bluefin" "${{ matrix.image_version}}" "${{ matrix.flavor}}")
           image_ref="${IMAGE_REGISTRY}/${image_name}"
           effective_tag="${{ inputs.image_tag || matrix.image_version }}"
-          artifact_format="$image_name-${effective_tag}-$(uname -m)"
+          if [[ "${{ matrix.image_version }}" == "stable" ]]; then
+            case "${FLAVOR}" in
+              main)
+                artifact_base="bluefin-classic"
+                ;;
+              nvidia-open)
+                artifact_base="bluefin-classic-nvidia"
+                ;;
+              *)
+                artifact_base="${image_name}"
+                ;;
+            esac
+          else
+            artifact_base="${image_name}"
+          fi
+          artifact_format="${artifact_base}-${effective_tag}-$(uname -m)"
           KARGS="NONE"
           {
             echo "image_ref=$image_ref"
