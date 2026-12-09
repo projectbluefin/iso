@@ -33,7 +33,7 @@ Do not use this skill for implementation changes that belong in the workflow fil
 
 - Re-enabling LTS scheduling without reviewing the documented breakage
 - Treating `build-iso-lts-hwe-testing.yml` as a general testing workflow
-- Forgetting that `promote-iso.yml` is manual and should not overwrite production during the LTS outage
+- Forgetting that `promote-iso.yml` is manual and should not publish LTS to production during the LTS outage
 
 ## Verification
 
