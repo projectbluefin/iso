@@ -1,0 +1,58 @@
+Literal kernel and initrd paths in the live ISO's grub.cfg, so
+Ventoy's normal mode finds the initrd.
+
+titanoboa @840217d97bd0bc9a52466508c54d8dda5c5ba2fd writes
+`linux ($root)/boot/vmlinuz ...` and `initrd ($root)/boot/initramfs.img`.
+Ventoy v1.1.18's normal mode finds the initrd to hook by scanning the ISO's
+.cfg files for initrd lines (GRUB2/MOD_SRC/grub-2.04/grub-core/ventoy/
+ventoy_linux.c, ventoy_grub_cfg_initrd_collect(), l.404-540): any path
+containing '$' is dropped (l.500), and /boot/initramfs.img is not in its
+fallback list, so it never appends its hook and dracut waits for
+CDLABEL=titanoboa_boot forever (tested in VMs; the
+production LTS ISO fails the same way; ublue-os/titanoboa#97). A literal
+path has no '$' and is collected.
+
+On a plain CD/USB boot the literal path resolves to the same file: the
+template's top-level `search --no-floppy --set=root -l 'titanoboa_boot'`
+sets `root` before any menuentry runs, and GRUB reads a file name without
+a device from the root device (GRUB 2.12 manual, 13.2 "How to specify
+files": "If you omit the device name in an absolute file name, GRUB uses
+GRUB's root device implicitly"; 15.1.46 root; 17.4.75 search: --set
+defaults to the variable `root`). Applied by hack/lts-gnome-setup/build-iso.sh after
+0001-0003; titanoboa upstream is not modified.
+
+diff --git a/src/grub.cfg.tmpl b/src/grub.cfg.tmpl
+index 6b81c14..5d71513 100644
+--- a/src/grub.cfg.tmpl
++++ b/src/grub.cfg.tmpl
+@@ -15,22 +15,22 @@ set timeout=10
+ search --no-floppy --set=root -l 'titanoboa_boot'
+ 
+ menuentry '@PRETTY_NAME@ Live ISO' --class fedora --class gnu-linux --class gnu --class os {
+-  linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.image @EXTRA_KARGS@
+-  initrd ($root)/boot/initramfs.img
++  linux /boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.image @EXTRA_KARGS@
++  initrd /boot/initramfs.img
+ }
+ 
+ menuentry '@PRETTY_NAME@ Live ISO (Basic Graphics Mode)' --class fedora --class gnu-linux --class gnu --class os {
+-  linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.image nomodeset @EXTRA_KARGS@
+-  initrd ($root)/boot/initramfs.img
++  linux /boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.image nomodeset @EXTRA_KARGS@
++  initrd /boot/initramfs.img
+ }
+ 
+ # menuentry 'Try @PRETTY_NAME@ (RAM Only)' --class fedora --class gnu-linux --class gnu --class os {
+-#   linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.ram rd.live.image @EXTRA_KARGS@
+-#   initrd ($root)/boot/initramfs.img
++#   linux /boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.ram rd.live.image @EXTRA_KARGS@
++#   initrd /boot/initramfs.img
+ # }
+ # submenu 'Troubleshooting -->' {
+ #   menuentry 'Install @PRETTY_NAME@ in basic graphics mode' --class fedora --class gnu-linux --class gnu --class os {
+-#     linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.image nomodeset
+-#     initrd ($root)/boot/initramfs.img
++#     linux /boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.image nomodeset
++#     initrd /boot/initramfs.img
+ #   }
+ # }

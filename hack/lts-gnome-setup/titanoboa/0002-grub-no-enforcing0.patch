@@ -1,0 +1,42 @@
+No enforcing=0 on the live ISO's kernel command line.
+
+titanoboa @840217d97bd0bc9a52466508c54d8dda5c5ba2fd hard-codes enforcing=0 in
+every entry of src/grub.cfg.tmpl, ahead of @EXTRA_KARGS@. build-iso.sh passes
+enforcing=1 as extra_kargs and the last enforcing= wins, so a test ISO
+booted enforcing, but its command line read "enforcing=0 rd.live.image
+enforcing=1". Drop enforcing=0 from the template (live, basic graphics
+and the commented entries) so the command line states only what is used.
+Applied by hack/lts-gnome-setup/build-iso.sh after 0001; titanoboa upstream is not
+modified.
+
+diff --git a/src/grub.cfg.tmpl b/src/grub.cfg.tmpl
+index 114ee14..6b81c14 100644
+--- a/src/grub.cfg.tmpl
++++ b/src/grub.cfg.tmpl
+@@ -15,22 +15,22 @@ set timeout=10
+ search --no-floppy --set=root -l 'titanoboa_boot'
+ 
+ menuentry '@PRETTY_NAME@ Live ISO' --class fedora --class gnu-linux --class gnu --class os {
+-  linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot enforcing=0 rd.live.image @EXTRA_KARGS@
++  linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.image @EXTRA_KARGS@
+   initrd ($root)/boot/initramfs.img
+ }
+ 
+ menuentry '@PRETTY_NAME@ Live ISO (Basic Graphics Mode)' --class fedora --class gnu-linux --class gnu --class os {
+-  linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot enforcing=0 rd.live.image nomodeset @EXTRA_KARGS@
++  linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.image nomodeset @EXTRA_KARGS@
+   initrd ($root)/boot/initramfs.img
+ }
+ 
+ # menuentry 'Try @PRETTY_NAME@ (RAM Only)' --class fedora --class gnu-linux --class gnu --class os {
+-#   linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot enforcing=0 rd.live.ram rd.live.image @EXTRA_KARGS@
++#   linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.ram rd.live.image @EXTRA_KARGS@
+ #   initrd ($root)/boot/initramfs.img
+ # }
+ # submenu 'Troubleshooting -->' {
+ #   menuentry 'Install @PRETTY_NAME@ in basic graphics mode' --class fedora --class gnu-linux --class gnu --class os {
+-#     linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot enforcing=0 rd.live.image nomodeset
++#     linux ($root)/boot/vmlinuz quiet rhgb root=live:CDLABEL=titanoboa_boot rd.live.image nomodeset
+ #     initrd ($root)/boot/initramfs.img
+ #   }
+ # }
