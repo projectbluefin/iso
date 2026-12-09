@@ -291,6 +291,7 @@ The `promote-iso.yml` workflow allows controlled promotion of ISOs from testing 
       - `stable` - Promotes Stable ISOs only
       - `lts` - Promotes LTS, LTS-HWE, and GDX ISOs only (currently unsafe — see LTS warning)
       - `lts-hwe` - Promotes LTS-HWE ISOs only (excludes testing ISOs)
+      - `lts-gnome-setup` - Copies `bluefin-lts-gnome-setup-testing-x86_64.iso` to production as `bluefin-lts-x86_64.iso`, with a matching `-CHECKSUM` (no GitHub release; `release_tag` is ignored)
    - **dry_run**: ✅ Keep checked (default: `true`)
 4. Click **"Run workflow"**
 5. Review the workflow output to see what files would be promoted
@@ -317,6 +318,7 @@ The `promote-iso.yml` workflow allows controlled promotion of ISOs from testing 
 | **stable** | • Classic ISOs (`bluefin-classic-stable-*` and `bluefin-classic-nvidia-stable-*`; includes `.iso`, checksum, torrent, and manifest companions; legacy `bluefin-stable-*` and `bluefin-nvidia-open-stable-*` are excluded) | Regular stable release cycle |
 | **lts** | • LTS ISOs (`*-lts-*.iso*`)<br/>• LTS-HWE ISOs (`*-lts-hwe-*.iso*`)<br/>• GDX ISOs (`*-dx-lts-*.iso*`) | LTS release cycle (currently unsafe — see above) |
 | **lts-hwe** | • LTS-HWE ISOs (`*-lts-hwe-*.iso*`, excludes testing) | LTS-HWE-only release |
+| **lts-gnome-setup** | • `bluefin-lts-gnome-setup-testing-x86_64.iso` → `bluefin-lts-x86_64.iso`<br/>• `-CHECKSUM` rewritten to name the production file | LTS (gnome-setup installer, not Anaconda), amd64 only. Run only after the testing ISO passed a VM install |
 
 #### Important Notes
 

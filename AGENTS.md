@@ -57,6 +57,9 @@ before this breakage. They must not be overwritten.
 - Building LTS ISOs with `upload_r2: false` (artifacts only) to test if the
   breakage has been resolved
 - Running `promote-iso.yml` with `variant: stable` only
+- Running `promote-iso.yml` with `variant: lts-gnome-setup` once the gnome-setup
+  testing ISO has passed a VM install (encrypted and plain). It is not built with
+  Anaconda, and it only writes `bluefin-lts-x86_64.iso` and its `-CHECKSUM`
 
 ### When LTS is fixed:
 1. Verify the build succeeds end-to-end with `upload_r2: false`
@@ -200,8 +203,8 @@ the GitHub prerelease to a full release. Existing production objects that do not
 match the filter are left in place.
 
 Inputs:
-- `variant`: `stable`, `lts`, or `lts-hwe`
-- `release_tag`: specific tag to promote, or auto-detects latest prerelease
+- `variant`: `stable`, `lts`, `lts-hwe`, or `lts-gnome-setup`
+- `release_tag`: specific tag to promote, or auto-detects latest prerelease (ignored for `lts-gnome-setup`)
 - `dry_run`: default `true` — always preview before running live
 
 Filter patterns per variant:
@@ -211,6 +214,7 @@ Filter patterns per variant:
 | `stable`  | `bluefin-classic-stable-*` and `bluefin-classic-nvidia-stable-*` (ISO, checksum, torrent, manifest; excludes legacy `bluefin-stable-*` and `bluefin-nvidia-open-stable-*`) |
 | `lts`     | `*-lts-*.iso*`, `*-lts-hwe-*.iso*`, `*-dx-lts-*.iso*`                   |
 | `lts-hwe` | `*-lts-hwe-*.iso*` (excludes `*-lts-hwe-testing-*`)                      |
+| `lts-gnome-setup` | Not a filter: its own job copies `bluefin-lts-gnome-setup-testing-x86_64.iso` to `bluefin-lts-x86_64.iso` with `rclone copyto` and writes a `-CHECKSUM` naming the production file. It has no prerelease, torrent or GitHub release, so `promote` and `promote-release` are skipped |
 
 > ⚠️ Do NOT run with `variant: lts` or `variant: all` while LTS builds are broken.
 > Both patterns match LTS filenames and will overwrite production ISOs.

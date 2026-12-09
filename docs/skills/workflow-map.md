@@ -1,7 +1,7 @@
 ---
 name: workflow-map
-version: "1.1"
-last_updated: 2026-12-05
+version: "1.2"
+last_updated: 2026-12-09
 tags: [workflows, iso, build]
 description: "Use when you need to understand how the Bluefin ISO builder workflows fit together or update workflow documentation for this repository."
 metadata:
@@ -49,7 +49,7 @@ Do not use this skill for implementation changes that belong in the workflow fil
 - `build-iso-lts-hwe-testing.yml` — the only authorized workflow for `lts-hwe-testing` tags.
 - `build-iso-all.yml` — orchestrates the stable and LTS-HWE variants.
 - `reusable-build-iso-anaconda.yml` — contains the shared matrix, build, torrent, and prerelease logic.
-- `promote-iso.yml` — promotes testing artifacts into the production R2 bucket and GitHub release.
+- `promote-iso.yml` — promotes testing artifacts into the production R2 bucket and GitHub release. Its `lts-gnome-setup` variant runs a separate job that copies the gnome-setup testing ISO to `bluefin-lts-x86_64.iso` and rewrites the `-CHECKSUM`; no prerelease or GitHub release is involved.
 - `pull-request.yml` — runs build validation without uploading artifacts.
 - `validate-renovate.yml` — validates the Renovate configuration.
 - `skill-drift.yml` — warns when implementation changes land without a matching skill update.
