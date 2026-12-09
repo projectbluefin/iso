@@ -18,14 +18,19 @@ Workflows and configuration files needed to build bootable Bluefin ISOs for inst
 **LTS (non-HWE) ISOs are currently broken.** Anaconda does not work correctly on
 the LTS base image. This affects **all LTS flavors** including `main` and `gdx`
 (Gnome Developer Experience). The individual `build-iso-lts.yml` workflow is manual;
-`build-iso-all.yml` builds monthly candidates into the testing bucket only. Working
-LTS ISOs remain in the production bucket and must not be overwritten.
+`build-iso-all.yml` builds monthly candidates into the testing bucket only.
+
+**No LTS ISO is currently published.** The production objects for LTS, GDX and
+LTS-HWE (`bluefin-lts-*`, `bluefin-gdx-lts-*`, `bluefin-lts-hwe-*`) return 404 on
+both download.projectbluefin.io and projectbluefin.dev. The last archived copies
+are from 2026-08-26 (#89).
 
 **Known symptom:** The installer completes normally but account creation fails
 on first boot, leaving the system in an unusable state (#51).
 
 **Do not** run `promote-iso.yml` with `variant: lts` or `variant: all` — both
-patterns match `*-lts-*.iso*` filenames and would overwrite production ISOs.
+patterns match `*-lts-*.iso*` filenames and would publish the broken builds to
+production.
 
 Only `variant: stable` promotion is safe until LTS is fixed.
 
@@ -309,8 +314,8 @@ The `promote-iso.yml` workflow allows controlled promotion of ISOs from testing 
 #### Variant Selection Details
 
 > ⚠️ **LTS is currently broken.** Do NOT promote with `variant: lts` or `variant: all`
-> — both patterns match `*-lts-*.iso*` files and will overwrite working production
-> LTS ISOs with broken builds. Only `variant: stable` is safe.
+> — both patterns match `*-lts-*.iso*` files and will publish broken LTS builds
+> to production. Only `variant: stable` is safe.
 
 | Variant | ISOs Promoted | Use Case |
 |---------|--------------|----------|

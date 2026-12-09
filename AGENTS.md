@@ -43,13 +43,14 @@ Before marking work done:
 the LTS base image. The `build-iso-lts.yml` workflow is intentionally left without
 a schedule so it does not fire automatically.
 
-**Production impact**: There are working LTS ISOs in the production R2 bucket from
-before this breakage. They must not be overwritten.
+**Production impact**: The production R2 bucket no longer holds any LTS ISO. The
+pre-breakage LTS, GDX and LTS-HWE objects return 404 (last archived 2026-08-26,
+#89). Promoting LTS now would publish broken builds to users.
 
 ### What agents and maintainers MUST NOT do:
 - Do NOT re-enable the `build-iso-lts.yml` schedule
 - Do NOT run `promote-iso.yml` with `variant: lts` or `variant: all` — both match
-  `*-lts-*.iso*` files and would overwrite production with broken builds
+  `*-lts-*.iso*` files and would publish broken builds to production
 - Do NOT trigger `build-iso-all.yml` expecting it to promote LTS to production
 - Do NOT remove or alter the inline warning comments in `build-iso-lts.yml`
 
@@ -213,7 +214,7 @@ Filter patterns per variant:
 | `lts-hwe` | `*-lts-hwe-*.iso*` (excludes `*-lts-hwe-testing-*`)                      |
 
 > ⚠️ Do NOT run with `variant: lts` or `variant: all` while LTS builds are broken.
-> Both patterns match LTS filenames and will overwrite production ISOs.
+> Both patterns match LTS filenames and will publish broken ISOs to production.
 
 ---
 
