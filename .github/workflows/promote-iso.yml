@@ -12,8 +12,9 @@ on:
           - stable
           - lts
           - lts-hwe
+          - lts-gnome-setup
       release_tag:
-        description: 'GitHub release tag to promote (e.g., 26.02.1). Leave empty to auto-detect latest prerelease.'
+        description: 'GitHub release tag to promote (e.g., 26.02.1). Leave empty to auto-detect latest prerelease. Ignored for lts-gnome-setup.'
         type: string
         required: false
       allow_unsafe_lts:
@@ -30,6 +31,9 @@ on:
 jobs:
   promote:
     name: Promote ${{ inputs.variant }} ISOs to Production
+    # lts-gnome-setup has no prerelease or torrents; promote-lts-gnome-setup handles it.
+    # promote-release needs this job, so it is skipped for that variant too.
+    if: ${{ inputs.variant != 'lts-gnome-setup' }}
     runs-on: ubuntu-latest
     outputs:
       source_tag: ${{ steps.preflight.outputs.source_tag }}
@@ -244,6 +248,102 @@ jobs:
           set -euo pipefail
           echo "Files in Production bucket after promotion:"
           rclone ls R2_PROD:bluefin --filter-from "${{ steps.preflight.outputs.filter_file }}"
+
+  # The LTS ISO built by build-iso-lts-gnome-setup-testing.yml (gnome-setup
+  # installer, not Anaconda). It is uploaded to the testing bucket as
+  # bluefin-lts-gnome-setup-testing-x86_64.iso with a -CHECKSUM, without a
+  # prerelease or torrent, so the prerelease checks and `rclone copy` filters of
+  # the promote job do not apply. This job copies that one file to the
+  # production name the download pages link (bluefin-lts-x86_64.iso) and writes
+  # a -CHECKSUM that names the production file, so `sha256sum -c` passes there.
+  promote-lts-gnome-setup:
+    name: Promote LTS gnome-setup ISO to Production
+    if: ${{ inputs.variant == 'lts-gnome-setup' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      SOURCE_NAME: bluefin-lts-gnome-setup-testing-x86_64.iso
+      TARGET_NAME: bluefin-lts-x86_64.iso
+
+      RCLONE_CONFIG_R2_TEST_TYPE: s3
+      RCLONE_CONFIG_R2_TEST_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_TEST_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID_2025 }}
+      RCLONE_CONFIG_R2_TEST_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY_2025 }}
+      RCLONE_CONFIG_R2_TEST_REGION: auto
+      RCLONE_CONFIG_R2_TEST_ENDPOINT: ${{ secrets.R2_ENDPOINT_2025 }}
+
+      RCLONE_CONFIG_R2_PROD_TYPE: s3
+      RCLONE_CONFIG_R2_PROD_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_PROD_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_PRODUCTION }}
+      RCLONE_CONFIG_R2_PROD_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_PRODUCTION }}
+      RCLONE_CONFIG_R2_PROD_REGION: auto
+      RCLONE_CONFIG_R2_PROD_ENDPOINT: ${{ secrets.R2_ENDPOINT_PRODUCTION }}
+
+    steps:
+      - name: Set up Homebrew
+        uses: Homebrew/actions/setup-homebrew@8f52032f943acddc1c5670f437b94e031e78afc0 # master
+
+      - name: Install rclone
+        run: brew install rclone
+
+      - name: Preflight checks
+        run: |
+          set -euo pipefail
+
+          for name in "${SOURCE_NAME}" "${SOURCE_NAME}-CHECKSUM"; do
+            if ! rclone lsf "R2_TEST:testing/${name}" | grep -qxF "${name}"; then
+              echo "Missing R2_TEST:testing/${name}. Run build-iso-lts-gnome-setup-testing.yml with upload_r2 first."
+              exit 1
+            fi
+          done
+
+          rclone cat "R2_TEST:testing/${SOURCE_NAME}-CHECKSUM" > "${RUNNER_TEMP}/source.sum"
+          if [ "$(wc -l < "${RUNNER_TEMP}/source.sum")" -ne 1 ] \
+             || ! grep -qE "^[0-9a-f]{64}  ${SOURCE_NAME}\$" "${RUNNER_TEMP}/source.sum"; then
+            echo "Unexpected ${SOURCE_NAME}-CHECKSUM contents:"
+            cat "${RUNNER_TEMP}/source.sum"
+            exit 1
+          fi
+          sed "s/  ${SOURCE_NAME}\$/  ${TARGET_NAME}/" "${RUNNER_TEMP}/source.sum" > "${RUNNER_TEMP}/target.sum"
+
+          echo "Source (testing bucket):"
+          rclone lsl "R2_TEST:testing" --include "${SOURCE_NAME}" --include "${SOURCE_NAME}-CHECKSUM"
+          echo "Current production objects (empty if none):"
+          rclone lsl "R2_PROD:bluefin" --include "${TARGET_NAME}" --include "${TARGET_NAME}-CHECKSUM"
+          echo "Production -CHECKSUM to be written:"
+          cat "${RUNNER_TEMP}/target.sum"
+
+      - name: Promote ISO (Dry Run)
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          set -euo pipefail
+          echo "Running in DRY RUN mode - no files will be copied"
+          rclone copyto "R2_TEST:testing/${SOURCE_NAME}" "R2_PROD:bluefin/${TARGET_NAME}" --dry-run --verbose
+          echo "Would write R2_PROD:bluefin/${TARGET_NAME}-CHECKSUM with: $(cat "${RUNNER_TEMP}/target.sum")"
+
+      - name: Promote ISO (Production)
+        if: ${{ inputs.dry_run == false }}
+        run: |
+          set -euo pipefail
+          # ISO first, then its checksum, so the checksum never names a file
+          # that is not there yet.
+          rclone copyto "R2_TEST:testing/${SOURCE_NAME}" "R2_PROD:bluefin/${TARGET_NAME}" --verbose
+          rclone rcat "R2_PROD:bluefin/${TARGET_NAME}-CHECKSUM" < "${RUNNER_TEMP}/target.sum"
+
+      - name: Verify promotion
+        if: ${{ inputs.dry_run == false }}
+        run: |
+          set -euo pipefail
+          src_size=$(rclone lsjson "R2_TEST:testing/${SOURCE_NAME}" | jq '.[0].Size')
+          dst_size=$(rclone lsjson "R2_PROD:bluefin/${TARGET_NAME}" | jq '.[0].Size')
+          echo "Size: testing ${src_size}, production ${dst_size}"
+          if [ "${src_size}" != "${dst_size}" ]; then
+            echo "Size mismatch after copy"
+            exit 1
+          fi
+          rclone cat "R2_PROD:bluefin/${TARGET_NAME}-CHECKSUM" | diff - "${RUNNER_TEMP}/target.sum"
+          rclone lsl "R2_PROD:bluefin" --include "${TARGET_NAME}" --include "${TARGET_NAME}-CHECKSUM"
 
   promote-release:
     name: Promote GitHub Release
