@@ -35,6 +35,10 @@ glib-compile-schemas /usr/share/glib-2.0/schemas
 systemctl disable rpm-ostree-countme.service
 systemctl disable tailscaled.service
 systemctl disable bootloader-update.service
+# cockpit.socket would listen on port 9090 on every interface of the live
+# session. The installer starts its own cockpit-ws on 127.0.0.1 and doesn't
+# need it.
+systemctl disable cockpit.socket
 # systemctl disable brew-upgrade.timer
 # systemctl disable brew-update.timer
 # systemctl disable brew-setup.service
