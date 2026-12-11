@@ -73,6 +73,12 @@ dnf copr enable -y jreilly1821/anaconda-webui
 
 dnf install -y --nobest --allowerasing "${SPECS[@]}"
 
+# Installing anaconda-webui pulls in cockpit, whose preset enables
+# cockpit.socket: port 9090 on every interface of the live session. The
+# installer starts its own cockpit-ws on 127.0.0.1 and doesn't need it.
+systemctl disable cockpit.socket
+test ! -e /etc/systemd/system/sockets.target.wants/cockpit.socket
+
 rpm --erase --nodeps --justdb centos-logos
 
 # Fix the wrong dir for webui
