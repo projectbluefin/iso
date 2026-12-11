@@ -131,7 +131,7 @@ echo "Bluefin release $VERSION_ID ($VERSION_CODENAME)" >/etc/system-release
 sed -i 's/ANACONDA_PRODUCTVERSION=.*/ANACONDA_PRODUCTVERSION=""/' /usr/{,s}bin/liveinst || true
 sed -i 's|^Icon=.*|Icon=/usr/share/pixmaps/fedora-logo-icon.png|' /usr/share/applications/liveinst.desktop || true
 sed -i 's| Fedora| Bluefin|' /usr/share/anaconda/gnome/fedora-welcome || true
-sed -i 's|Activities|in the dock|' /usr/share/anaconda/gnome/fedora-welcome || true
+sed -i 's|Activities|the dock|' /usr/share/anaconda/gnome/fedora-welcome || true
 
 # Get Artwork
 git clone --depth=1 https://github.com/projectbluefin/branding.git /tmp/branding
