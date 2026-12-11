@@ -78,6 +78,29 @@ rpm --erase --nodeps --justdb centos-logos
 # Fix the wrong dir for webui
 sed -i 's|/usr/libexec/webui-desktop|/usr/libexec/anaconda/webui-desktop|g' /bin/liveinst
 
+# webui-desktop gives Anaconda only 60 s to write /run/anaconda/anaconda.conf,
+# then exits without a word, and no installer window ever opens. On a slow USB
+# stick or an old laptop Anaconda can need longer than that. Wait 30 min.
+sed -i 's/^    timeout=60$/    timeout=1800/' /usr/libexec/anaconda/webui-desktop
+grep -q '^    timeout=1800$' /usr/libexec/anaconda/webui-desktop
+
+# A failed earlier attempt can leave its private cockpit-ws (port 80 on
+# 127.0.0.1) running. A new attempt then can't start its own, and Firefox waits
+# on "Waiting for 127.0.0.1..." forever. Stop the leftover before launching,
+# but only when no Anaconda is running, so a second click can't kill a live install.
+cat >/usr/libexec/bluefin-liveinst-cleanup <<'CLEANUP'
+#!/usr/bin/bash
+pid="$(cat /var/run/anaconda.pid 2>/dev/null || :)"
+if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+    exit 0
+fi
+pkill -f "cockpit-ws -p 80 -a 127.0.0.1" || :
+rm -f /var/run/anaconda.pid /run/anaconda/webui_script.pid
+CLEANUP
+chmod 0755 /usr/libexec/bluefin-liveinst-cleanup
+sed -i 's|^    /usr/libexec/anaconda/webui-desktop -t live &$|    /usr/libexec/bluefin-liveinst-cleanup\n&|' /bin/liveinst
+grep -q '^    /usr/libexec/bluefin-liveinst-cleanup$' /bin/liveinst
+
 # HOTFIX: Fix Blivet/Dasbus import error in Anaconda Storage Module. We need to bump Blivet
 sed -i "s/from blivet.safe_dbus import SafeDBusError/from dasbus.error import DBusError as SafeDBusError/g" /usr/lib64/python3.12/site-packages/pyanaconda/modules/storage/iscsi/discover.py
 
