@@ -106,8 +106,7 @@ menu_auto_hide = True
 [Storage]
 file_system_type = xfs
 default_partitioning =
-    /     (min 5 GiB, max 70 GiB)
-    /var  (min 5 GiB)
+    /     (min 20 GiB)
 
 [User Interface]
 custom_stylesheet = /usr/share/anaconda/pixmaps/silverblue/fedora-silverblue.css
