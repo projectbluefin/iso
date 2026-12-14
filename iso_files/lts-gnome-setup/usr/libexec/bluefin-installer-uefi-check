@@ -1,0 +1,17 @@
+#!/usr/bin/bash
+# The gnome-setup ISO's target is UEFI-only (bluefin-installer-definitions
+# skips the BIOS boot partition): an install from a legacy-BIOS boot
+# completes but can never boot (#94). Exit 0 only when the machine booted
+# via UEFI (/sys/firmware/efi present); otherwise print why and exit 1 so
+# the live session refuses to offer the install before any disk is written.
+# BLUEFIN_EFI_DIR overrides the firmware path (tests).
+set -euo pipefail
+
+efi_dir="${BLUEFIN_EFI_DIR:-/sys/firmware/efi}"
+
+if [[ -d "${efi_dir}" ]]; then
+    exit 0
+fi
+
+printf '%s\n' "Bluefin LTS needs UEFI: this USB stick was booted in legacy BIOS mode, so Bluefin LTS cannot be installed from it. Reboot and choose the UEFI entry for this stick in the boot menu." >&2
+exit 1
