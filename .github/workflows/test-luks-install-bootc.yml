@@ -90,10 +90,12 @@ jobs:
       # fork branch), so build from main instead of the fork.
       - name: Clone fisherman
         run: |
+          # Pinned by SHA: fisherman decides how bits are written to the
+          # user's disk, so a moving main must not silently change installs
+          # (review of #71). Bump deliberately.
           git clone https://github.com/projectbluefin/fisherman.git \
-            --branch main \
-            --depth 1 \
             /tmp/fisherman
+          git -C /tmp/fisherman checkout --quiet 9c0f3b8fcc9a3e570ac2c0d4eee8055cccef4ca8
 
       - name: Build debug ISO
         id: build

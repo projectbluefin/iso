@@ -598,7 +598,11 @@ luks-boot-qemu-live target:
     done
     [[ -z "$OVMF_CODE" ]] && { echo "OVMF firmware not found" >&2; exit 1; }
 
-    [[ -f "{{ luks-qemu-disk }}" ]] || qemu-img create -f qcow2 "{{ luks-qemu-disk }}" 64G
+    # Fresh blank disk every run: reusing an existing image made dirty-disk
+    # state accidental and nondeterministic (#71 review, #72). A seeded
+    # dirty-disk scenario must be an explicit fixture, not leftovers.
+    rm -f "{{ luks-qemu-disk }}"
+    qemu-img create -f qcow2 "{{ luks-qemu-disk }}" 64G
     sudo rm -f "{{ luks-qemu-monitor-live }}" "{{ luks-qemu-serial-live }}"
 
     echo "Booting live ISO: $ISO"
