@@ -15,7 +15,10 @@ Before=shutdown.target
 
 [Socket]
 ListenStream=/run/systemd/io.systemd.SysInstall
-Symlinks=/run/varlink/registry/io.systemd.SysInstall
+# No Symlinks= into /run/varlink/registry: EL10 policy labels that directory
+# var_run_t, which init_t may not create symlinks in, so PID 1 logged an AVC
+# denial at every live boot (#99). gnome-setup connects to ListenStream
+# directly and does not need registry discovery.
 FileDescriptorName=varlink
 SocketMode=0666
 Accept=yes

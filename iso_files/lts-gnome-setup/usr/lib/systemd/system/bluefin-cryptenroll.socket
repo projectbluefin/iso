@@ -12,7 +12,7 @@ Before=shutdown.target
 
 [Socket]
 ListenStream=/run/systemd/io.systemd.CryptEnroll
-Symlinks=/run/varlink/registry/io.systemd.CryptEnroll
+# No Symlinks= into /run/varlink/registry: see bluefin-sysinstall.socket (#99).
 FileDescriptorName=varlink
 SocketMode=0666
 Accept=yes
