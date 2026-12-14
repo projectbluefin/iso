@@ -111,11 +111,9 @@ jobs:
   build:
     name: Build ISOs
     runs-on: ${{ matrix.platform == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
-    # arm64 source images (ghcr.io/ublue-os/bluefin:lts / lts-hwe) are currently
-    # missing from the published manifest lists, so arm64 legs cannot pull a
-    # rootfs. Soft-fail them until the upstream manifests carry arm64 again,
-    # so amd64 ISOs keep publishing.
-    continue-on-error: ${{ matrix.platform == 'arm64' }}
+    # The arm64 soft-fail from #70 was removed once the upstream manifests
+    # carried arm64 again (verified for :lts and :lts-hwe, #73), so arm64
+    # legs fail the run again when they break.
     needs: determine-matrix
     strategy:
       fail-fast: false
