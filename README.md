@@ -22,7 +22,8 @@ the LTS base image. This affects **all LTS flavors** including `main` and `gdx`
 LTS ISOs remain in the production bucket and must not be overwritten.
 
 **Known symptom:** The installer completes normally but account creation fails
-on first boot, leaving the system in an unusable state (#51).
+on first boot, leaving the system in an unusable state. Tracked in #78 (#51
+was closed without a successor).
 
 **Do not** run `promote-iso.yml` with `variant: lts` or `variant: all` — both
 patterns match `*-lts-*.iso*` filenames and would overwrite production ISOs.
