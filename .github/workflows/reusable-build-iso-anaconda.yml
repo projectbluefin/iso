@@ -209,6 +209,16 @@ jobs:
 
           # just 1.57 requires the list language feature used by which().
           sed -i '1a set lists' "${titanoboa_dir}/Justfile"
+          # titanoboa @840217d runs rootfs steps through `podman run --rootfs`;
+          # centos-bootc:stream10 has no /etc/resolv.conf, so podman leaves an
+          # empty 0700 placeholder in the rootfs and NetworkManager's live
+          # session cannot be read by liveuser (DNS fails) (#97). Delete the
+          # placeholder in rootfs-selinux-fix — the last podman --rootfs step
+          # before squash — but only when it is an empty regular file, so a
+          # real resolv.conf a builder image ships is untouched. Fail loudly
+          # if the anchor line moves when the pin is bumped.
+          sed -i '/cd \/app\/{{ rootfs }}/a\    if [[ -f etc/resolv.conf \&\& ! -s etc/resolv.conf ]]; then rm -f etc/resolv.conf; fi' "${titanoboa_dir}/Justfile"
+          grep -q 'rm -f etc/resolv.conf' "${titanoboa_dir}/Justfile"
           just_bin="$(command -v just)"
           sudo \
             env PATH="${PATH}" \
