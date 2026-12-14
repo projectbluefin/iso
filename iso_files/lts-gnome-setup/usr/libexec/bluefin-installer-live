@@ -13,6 +13,8 @@
 #   2. Attach the payload (/usr/share/bluefin-installer/disk.raw, a bootc
 #      install of ghcr.io/ublue-os/bluefin:lts) read-only with partition
 #      scanning, and write the repart definitions for it.
+#   0. Refuse to offer the install when not booted via UEFI (#94): the
+#      target is UEFI-only, so a BIOS-boot install would never boot.
 #   3. Autostart gnome-setup ("Install Bluefin LTS") and pin it in the dock.
 #
 # BLUEFIN_INSTALLER_TPM2 comes from the bluefin.installer.tpm2 karg (testing
@@ -24,6 +26,26 @@ STATE=/run/bluefin-installer
 log() { printf 'bluefin-installer-live: %s\n' "$*"; }
 
 install -d -m 0755 "${STATE}"
+
+# --- 0. UEFI required ----------------------------------------------------------
+# The target layout is UEFI-only (bluefin-installer-definitions skips the
+# BIOS boot partition), so an install started from a legacy-BIOS boot would
+# complete but never boot (#94). Refuse before any disk is touched: no
+# payload attach, no gnome-setup autostart; instead autostart a dialog in
+# the live session explaining what to do.
+if ! /usr/libexec/bluefin-installer-uefi-check; then
+    log "ERROR: not booted via UEFI; refusing to offer the install (#94)"
+    install -d /etc/xdg/autostart
+    cat >/etc/xdg/autostart/bluefin-uefi-required.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=UEFI required
+Exec=/usr/libexec/bluefin-installer-uefi-dialog
+Icon=org.gnome.Setup
+X-GNOME-Autostart-enabled=true
+EOF
+    exit 1
+fi
 
 # --- 1. Boot medium read-only -------------------------------------------------
 # bluefin-installer-medium walks from the live root's filesystems (and the

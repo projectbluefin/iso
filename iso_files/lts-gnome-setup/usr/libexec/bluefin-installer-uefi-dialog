@@ -1,0 +1,24 @@
+#!/usr/bin/bash
+# Shown in the live session when bluefin-installer-live refused to offer
+# the install because the stick was booted without UEFI (#94). Best effort
+# GUI: zenity if present, else a desktop notification; the message always
+# goes to stdout for the session log. BLUEFIN_UEFI_DIALOG_DRYRUN=1 skips
+# the GUI (tests).
+set -euo pipefail
+
+msg="Bluefin LTS needs UEFI to install.
+
+This USB stick was booted in legacy BIOS mode, and Bluefin LTS can only be installed on a UEFI system - an install from this boot would never start.
+
+Shut down, boot the stick again, and choose the UEFI entry for it in the boot menu."
+
+printf '%s\n' "${msg}"
+
+if [[ "${BLUEFIN_UEFI_DIALOG_DRYRUN:-0}" == 1 ]]; then
+    exit 0
+fi
+if command -v zenity >/dev/null 2>&1; then
+    zenity --error --no-wrap --title="UEFI required" --text="${msg}" || true
+elif command -v notify-send >/dev/null 2>&1; then
+    notify-send --urgency=critical "UEFI required" "${msg}" || true
+fi
