@@ -55,8 +55,8 @@ RUN dnf -y install --setopt=install_weak_deps=False dnf-plugins-core epel-releas
     echo "${SYSTEMD_REF}" > /out/usr/libexec/bluefin-sysinstall/SOURCE_REF
 
 # --- gnome-setup (utah:53-98) ---------------------------------------------------
-# hanthor/gnome-setup branch `bluefin` @ dac255e (the commit Utah and Dakota
-# pin) plus patches/gnome-setup/0001 (pages.conf `tpm-unlock=false`: the
+# hanthor/gnome-setup branch `bluefin` @ 8a64e44 (the current branch head;
+# Utah is moving to the same pin) plus patches/gnome-setup/0001 (pages.conf `tpm-unlock=false`: the
 # passphrase page on every machine) and 0002 (a
 # "Finishing Installation" phase while the post-install unit runs; the Flatpak
 # copy takes minutes) and 0003 (preselect the system's language, else
@@ -71,7 +71,7 @@ RUN dnf -y install --setopt=install_weak_deps=False dnf-plugins-core epel-releas
 FROM ${BUILDER_IMAGE} AS gnome-setup
 ARG GNOME_COPR
 ARG GS_REPO=https://github.com/hanthor/gnome-setup.git
-ARG GS_REF=dac255e97d897d17e14e91979de72c2908da236e
+ARG GS_REF=8a64e444dc1574d9d7108c46b1d266442100e3a3
 ARG BP_REPO=https://gitlab.gnome.org/GNOME/blueprint-compiler.git
 ARG BP_REF=ed35ac74de0c1bb1f5e852410b97edd1f08904c9
 COPY patches/gnome-setup/ /patches/
