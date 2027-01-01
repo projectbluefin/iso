@@ -5,7 +5,7 @@
 #                            (hanthor/systemd 04591afb: systemd-sysinstall,
 #                            -repart, -cryptenroll, libsystemd-shared tag
 #                            bluefin-sysinstall, polkit actions)
-#   payload/gnome-setup.tar  stage "gnome-setup" (hanthor/gnome-setup dac255e
+#   payload/gnome-setup.tar  stage "gnome-setup" (hanthor/gnome-setup 8a64e44
 #                            + patches/gnome-setup/0001-0005, blueprint-compiler,
 #                            GNOME 50 COPR -devel)
 # Both hold out/usr/... . Builds run one after the other (one heavy build at a
